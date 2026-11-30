@@ -16,6 +16,11 @@ To be released as 0.4.4.
 - The hub's bundle plugin is `line-lx` (the `/line-lx` skill). line-lx takes `metro-lx`, its former name, from a hub that still serves it. Once the hub serves `line-lx`, `setup` and `sync` enable it and drop `metro-lx@metro-<workspace>` from Claude Code's settings. `status`, `usage`, `notice` and `report-usage` treat either as the bundle. The marketplace keeps its name, `metro-<workspace>`.
 - A hub that refuses OAuth discovery with a reason (a 410 from a retired address) has its reason shown, not only its status code.
 
+### Fixed
+
+- `sync` updates the Claude Code plugins behind the hub's latest version, instead of leaving them to Claude Code's next start while `list` still showed "update available". It refreshes the hub's marketplace, then runs `claude plugin update` for each, within the same 3-minute budget as installs, and shows each update with its versions (`posthog-dev-kit  v1.3.0  updated from v1.0.0`) and to restart Claude Code to run them (Claude Code applies an update when it starts). Afterwards `list` shows them up to date. Claude Code's row no longer says "it installs new versions itself": it says what Claude Code has once `sync` is done (every plugin's latest version, or how many wait for its next start).
+- Installs and updates read Claude Code's `--json` result, tied to the run by a nonce, so a line printed by anything else can't pass for it. When Claude Code asks to confirm the command that fetches a plugin's archive, line-lx confirms it only when it is its own `auth-header` for an archive on the hub (`--accept-command` with that command's sha256); it never passes `-y`, and says which command waits for you otherwise.
+
 ## [0.4.3] - 2026-11-23
 
 ### Added

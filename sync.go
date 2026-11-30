@@ -90,7 +90,7 @@ func syncAll(api *hubClient) ([]*agentResult, error) {
 		s := spin(os.Stdout, c, c != noColor, agentName(claudeTarget))
 		s.say("connecting to the hub")
 		res := &agentResult{name: claudeTarget}
-		done, err := claudeConnect(api)
+		done, err := claudeConnect(api, rels)
 		switch {
 		case claudeSkipped(err):
 			res.skipped = err.Error()
@@ -203,13 +203,28 @@ func syncRows(r *agentResult, lines map[string]string, c painter) []string {
 	case r.err != "":
 		add(checkRow(c, checkFail, name, plain(r.err)))
 	case r.claude != nil:
+		// What Claude Code has against the hub once line-lx is done: only what line-lx saw, never a promise.
+		waiting := len(r.claude.pending) + len(r.claude.behind)
 		how := "it gets the plugins from its next start"
-		if r.claude.now {
-			how = "it installs new versions itself"
+		switch {
+		case !r.claude.now:
+		case r.claude.unknown:
+			how = "it gets new versions at its next start"
+		case waiting > 0:
+			how = plural(waiting, "plugin") + " wait for its next start"
+		default:
+			how = "it has every plugin's latest version"
 		}
 		add(checkRow(c, checkOK, name, plain("connected"), seg{" · " + how, c.dim}))
-		if r.claude.reload {
+		add(changeRows(r.claude.updated, lines, c))
+		switch {
+		case len(r.claude.updated) > 0:
+			add(fixRow(c, checkCol, "Restart Claude Code to run the new versions."))
+		case r.claude.reload:
 			add(fixRow(c, checkCol, "Run /reload-plugins in Claude Code, or restart it."))
+		}
+		if len(r.claude.behind) > 0 {
+			add(noteRow(c, checkCol, fmt.Sprintf("It updates %s at its next start instead (%v).", strings.Join(r.claude.behind, ", "), r.claude.behindErr)))
 		}
 		if r.claude.comeBack {
 			add(noteRow(c, checkCol, "The plugins line-lx installed before come back when Claude Code starts again."))

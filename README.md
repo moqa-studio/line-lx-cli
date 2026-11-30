@@ -63,7 +63,7 @@ Each archive also has an SBOM in the release, `<archive>.sbom.json`.
 | `line-lx login [--hub URL]` | Signs in through the browser. `--hub` is remembered for the next commands. |
 | `line-lx logout` | Revokes the refresh token at the hub (best effort) and forgets this machine's sign-in. |
 | `line-lx whoami` | Shows you, your workspace, your role and the hub. |
-| `line-lx sync` | Writes the newest version of each plugin to Codex and pi, removes the ones gone from the hub, and reports each delivery to the hub. Connects Claude Code to the hub. Exit 1 if a target failed or no agent is found. |
+| `line-lx sync` | Writes the newest version of each plugin to Codex and pi, removes the ones gone from the hub, and reports each delivery to the hub. Connects Claude Code to the hub, installs the plugins it lacks and updates the ones behind the hub. Exit 1 if a target failed or no agent is found. |
 | `line-lx list` | Shows the plugins installed here per agent, and whether they're up to date. |
 | `line-lx status [--json]` | Shows, for each agent, whether it's connected to the hub, and each plugin it has from the hub: its version, whether it's behind, when it was last updated, its skills with their security review, and its hooks. Changes nothing. See [Status](#status). |
 | `line-lx usage [--month] [--json]` | Shows your own runs of your workspace's plugins over the last 7 days (`--month`: 30), per plugin and per agent. Needs a sign-in. Changes nothing. See [Your usage](#your-usage). |
@@ -210,7 +210,9 @@ Claude Code gets the plugins from the hub's marketplace by itself. `line-lx setu
 - each plugin of the marketplace, `<plugin>@metro-<workspace>`, enabled, so the first Claude Code session brings them all. A plugin you turned off stays off, and line-lx removes the ones gone from the hub.
 - the plugin `line-lx@metro-<workspace>`, enabled (`metro-lx@metro-<workspace>` on a hub from before the rename, which line-lx moves to the new name once the hub serves it). It depends on every plugin of your workspace, so a plugin published later comes when Claude Code auto-updates. `line-lx sync` installs anything still missing at once.
 
-New versions of the installed plugins come from Claude Code's auto-update: `line-lx sync` installs what's missing, it doesn't update.
+New versions of the installed plugins come from Claude Code's auto-update, when it starts. `line-lx sync` doesn't wait for that: it installs what's missing, then refreshes the marketplace and updates each plugin behind the hub's latest version (`claude plugin update`), and shows each one with its versions. Claude Code runs an updated plugin from its next start: restart it. Installs and updates share one 3-minute budget; what's left comes at Claude Code's next start, and `sync` says so.
+
+If Claude Code asks to confirm the command that fetches a plugin, line-lx confirms only its own, `<path to line-lx> auth-header`, the one it wrote into the marketplace's settings, for an archive on your hub (`--accept-command` with the command's sha256, for that one plugin). It never passes `-y`. Any other command is left for you to review: `sync` says which, and how.
 
 Claude Code fetches the marketplace when it starts, and needs version 2.1.319 or later: an older one doesn't install a plugin published after setup by itself. `setup`, `sync` and `doctor` tell you when yours is older. The first time, the plugins come in a new Claude Code session: `claude plugin marketplace add` refuses a marketplace whose settings entry has a `headersHelper`, so line-lx can't add it to the running Claude Code. line-lx keeps the other settings, but rewrites `settings.json` formatted, with its keys sorted. It leaves Claude Code alone when it already has another marketplace under the hub's name.
 
