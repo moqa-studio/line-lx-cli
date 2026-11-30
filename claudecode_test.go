@@ -659,7 +659,7 @@ func TestSetupSkipsSignInWhenSignedIn(t *testing.T) {
 	}
 
 	for range 2 { // twice: running it again is safe
-		if err := runSetup(hub.URL); err != nil {
+		if err := runSetup(hub.URL, false); err != nil {
 			t.Fatalf("setup: %v", err)
 		}
 	}
@@ -696,7 +696,7 @@ func TestSetupSignsInWhenNeeded(t *testing.T) {
 			}
 		}
 		before := hub.wellKnown
-		if err := runSetup(hub.URL); err == nil || hub.wellKnown == before {
+		if err := runSetup(hub.URL, false); err == nil || hub.wellKnown == before {
 			t.Errorf("creds %v: setup = %v without starting a sign-in", c, err)
 		}
 	}
@@ -705,7 +705,7 @@ func TestSetupSignsInWhenNeeded(t *testing.T) {
 	t.Setenv("LINE_LX_HUB", hub.URL)
 	t.Setenv("LINE_LX_TOKEN", "revoked")
 	before := hub.wellKnown
-	if err := runSetup(""); !errors.As(err, new(errSignInRefused)) || hub.wellKnown != before {
+	if err := runSetup("", false); !errors.As(err, new(errSignInRefused)) || hub.wellKnown != before {
 		t.Errorf("setup with a refused LINE_LX_TOKEN = %v, sign-in started: %v", err, hub.wellKnown != before)
 	}
 }
@@ -850,7 +850,7 @@ func TestSetupWithoutAgentGivesTheHubsMCPURL(t *testing.T) {
 	t.Setenv("LINE_LX_HUB", hub.URL)
 	t.Setenv("LINE_LX_TOKEN", "tok")
 	var err error
-	out := captureStdout(t, func() { err = runSetup("") })
+	out := captureStdout(t, func() { err = runSetup("", false) })
 	if err != nil || !strings.Contains(flat(out), "connect to the MCP server instead: https://mcp.example.com/mcp") {
 		t.Errorf("setup = %v, printed:\n%s", err, out)
 	}

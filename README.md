@@ -13,7 +13,7 @@ brew install moqa-studio/tap/line-lx
 line-lx setup
 ```
 
-`line-lx setup` signs you in through your browser, then gives your organization's plugins to every agent it finds. You can run it again at any time. For a self-hosted hub, run `line-lx setup --hub https://hub.example.com`.
+`line-lx setup` signs you in through your browser, then gives your organization's plugins to every agent it finds. You can run it again at any time. For a self-hosted hub, run `line-lx setup --hub https://hub.example.com`. On a machine you reach over SSH, it signs you in with a code instead: see [Sign in from a remote machine](#sign-in-from-a-remote-machine).
 
 ### Manual install
 
@@ -59,8 +59,8 @@ Each archive also has an SBOM in the release, `<archive>.sbom.json`.
 
 | Command | Does |
 |---|---|
-| `line-lx setup [--hub URL]` | Signs in through the browser if needed, syncs, then says what each agent got and the next step. Never reads stdin. Exit codes as `sync`, except that no agent on the machine isn't a failure. |
-| `line-lx login [--hub URL]` | Signs in through the browser. `--hub` is remembered for the next commands. |
+| `line-lx setup [--hub URL] [--device]` | Signs in as `login` does if needed, syncs, then says what each agent got and the next step. Never reads stdin. Exit codes as `sync`, except that no agent on the machine isn't a failure. |
+| `line-lx login [--hub URL] [--device]` | Signs in through the browser, or with a code on another device with `--device` or over SSH (see [Sign in from a remote machine](#sign-in-from-a-remote-machine)). `--hub` is remembered for the next commands. |
 | `line-lx logout` | Revokes the refresh token at the hub (best effort) and forgets this machine's sign-in. |
 | `line-lx whoami` | Shows you, your workspace, your role and the hub. |
 | `line-lx sync` | Writes the newest version of each plugin to Codex and pi, removes the ones gone from the hub, and reports each delivery to the hub. Connects Claude Code to the hub, installs the plugins it lacks and updates the ones behind the hub. Exit 1 if a target failed or no agent is found. |
@@ -76,6 +76,28 @@ Each archive also has an SBOM in the release, `<archive>.sbom.json`.
 Agents are used only when found on the machine: Claude Code (`~/.claude` exists, or `claude` is on the PATH), Codex (`~/.codex` exists) and pi (`~/.pi/agent` exists). line-lx only changes folders carrying its stamp, and only for the hub that wrote them.
 
 Every command but `auth-header`, `report-usage`, `notice` and `completion` prints for people, with one look: the line-lx mark, then rows of checks (✓ ok, ✗ failed, ! a warning, · nothing to check) with the fix under each problem, or cards. It fits in 80 columns with normal data: names and versions are never cut, so a long one widens its column; other text is cut with "…" or wrapped. It has color only on a terminal, when `NO_COLOR` isn't set and `TERM` isn't `dumb`: 24-bit when `COLORTERM` is `truecolor` or `24bit`, else the closest of xterm's 256 colors. Green is kept for what's connected, set up, up to date or ok, and red for what failed. Without color, the shapes and words say the same, and a plugin's route shows in brackets, `(1)`. `sync` shows a spinner on the agent it's working on only on a terminal with color.
+
+## Sign in from a remote machine
+
+On a machine whose browser is elsewhere, such as a Mac mini you reach over SSH, `line-lx login` and `line-lx setup` sign you in with a code (OAuth device authorization, RFC 8628). They do so when line-lx runs over SSH (`SSH_CONNECTION` or `SSH_TTY` is set), on Linux without a display, or with `--device`:
+
+```
+  Sign in to app.line-lx.com with a code.
+
+  On any device, open   https://app.line-lx.com/device
+  and enter             WDJB-MJHT
+
+  Enter it only if you started this sign-in yourself. It expires in 10 minutes.
+  Waiting for you to approve…
+```
+
+Open the page on your laptop or phone, sign in there if asked, enter the code and approve. The page shows the machine's name, `line-lx on <hostname>`. line-lx then signs in as it does through the browser.
+
+- The code works once and for 10 minutes. line-lx asks the hub every 5 seconds, or less often when the hub asks it to, and stops when you approve, deny or the code expires.
+- Enter a code only if you started that sign-in yourself: whoever runs the command gets your sign-in. line-lx never prints a link with the code in it.
+- A workspace's admins can turn code sign-in off. The approval page then refuses it, and says which workspace.
+- The page and every endpoint must be on the hub's own address, or line-lx refuses them. A hub that doesn't offer code sign-in, such as an older self-hosted one, gets the browser sign-in instead: over SSH, line-lx then says how to forward the sign-in's local port with `ssh -N -L`.
+- It never reads stdin. Ctrl-C stops it.
 
 ## Status
 

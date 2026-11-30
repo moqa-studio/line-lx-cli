@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-11-30
+
+### Added
+
+- `login` and `setup` sign you in with a code on a machine whose browser is elsewhere, such as one reached over SSH (OAuth device authorization, RFC 8628). They show the hub's `/device` page and a code (`WDJB-MJHT`): open the page on any device, enter the code and approve. line-lx asks the hub every 5 seconds (5 more each time the hub says to slow down), and stops when you approve, deny, or the code expires after 10 minutes. It does so over SSH (`SSH_CONNECTION` or `SSH_TTY`), on Linux without a display, or with `--device`, and replaces the `ssh -N -L` advice. Each sign-in registers its own client, named `line-lx on <hostname>`, which the approval page shows. The page and the hub's device endpoint must be on the hub's own address, or line-lx refuses them, and it never prints a link with the code in it. A hub without code sign-in gets the browser sign-in, as before. Once approved, the sign-in is kept as a browser one is: saved, the hub remembered, the previous sign-in revoked. See [Sign in from a remote machine](README.md#sign-in-from-a-remote-machine).
+
 ## [0.4.4] - 2026-11-30
 
 ### Changed
@@ -121,7 +127,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Delivery of a Metro-LX hub's plugins to Claude Code, Codex and pi.
 - Signed releases for macOS and Linux, on amd64 and arm64, with SBOMs and build provenance.
 
-[Unreleased]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.4...HEAD
+[Unreleased]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.5...HEAD
+[0.4.5]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.1...v0.4.2

@@ -33,21 +33,25 @@ func main() {
 	}
 
 	var hubFlag string
+	var deviceFlag bool
+	const deviceHelp = "sign in with a code on any device, not in this machine's browser (the default over SSH)"
 	login := &cobra.Command{
 		Use:   "login",
-		Short: "Sign in to the line-lx hub in your browser",
+		Short: "Sign in to the line-lx hub in your browser, or with a code from a remote machine",
 		Args:  cobra.NoArgs,
-		RunE:  func(*cobra.Command, []string) error { return runLogin(hubFlag) },
+		RunE:  func(*cobra.Command, []string) error { return runLogin(hubFlag, deviceFlag) },
 	}
 	login.Flags().StringVar(&hubFlag, "hub", "", "the line-lx hub's URL (remembered for the next commands)")
+	login.Flags().BoolVar(&deviceFlag, "device", false, deviceHelp)
 
 	setup := &cobra.Command{
 		Use:   "setup",
 		Short: "Sign in if needed, then put your org's plugins in every agent on this machine",
 		Args:  cobra.NoArgs,
-		RunE:  func(*cobra.Command, []string) error { return runSetup(hubFlag) },
+		RunE:  func(*cobra.Command, []string) error { return runSetup(hubFlag, deviceFlag) },
 	}
 	setup.Flags().StringVar(&hubFlag, "hub", "", "the line-lx hub's URL (remembered for the next commands)")
+	setup.Flags().BoolVar(&deviceFlag, "device", false, deviceHelp)
 
 	// The hub's hook runs it after each use: whatever its flags, arguments or input, it exits 0.
 	var agentFlag, workspaceFlag string

@@ -321,6 +321,8 @@ type oauthConfig struct {
 	TokenEndpoint         string `json:"token_endpoint"`
 	RegistrationEndpoint  string `json:"registration_endpoint"`
 	RevocationEndpoint    string `json:"revocation_endpoint"`
+	// Where line-lx asks for a code to sign in with (RFC 8628); "" on a hub that can't.
+	DeviceAuthorizationEndpoint string `json:"device_authorization_endpoint"`
 }
 
 // apiResource is the hub's API, the resource (RFC 8707) line-lx asks tokens for: the API refuses tokens
@@ -334,18 +336,22 @@ func discover(hub string) (*oauthConfig, error) {
 	if err := getJSON(hub+"/.well-known/oauth-authorization-server", &oc); err != nil {
 		return nil, err
 	}
-	hubURL, _ := url.Parse(hub)
-	onHub := func(endpoint string) bool {
-		u, err := url.Parse(endpoint)
-		return err == nil && allowedScheme(u) && u.Host == hubURL.Host && u.User == nil
-	}
+	onHub := func(endpoint string) bool { return hubsOwn(hub, endpoint) }
 	ok := strings.TrimRight(oc.Issuer, "/") == hub &&
 		onHub(oc.AuthorizationEndpoint) && onHub(oc.TokenEndpoint) && onHub(oc.RegistrationEndpoint) &&
-		(oc.RevocationEndpoint == "" || onHub(oc.RevocationEndpoint))
+		(oc.RevocationEndpoint == "" || onHub(oc.RevocationEndpoint)) &&
+		(oc.DeviceAuthorizationEndpoint == "" || onHub(oc.DeviceAuthorizationEndpoint))
 	if !ok {
 		return nil, fmt.Errorf("The hub at %s announces OAuth endpoints that aren't its own, so line-lx won't use them.", hub)
 	}
 	return &oc, nil
+}
+
+// hubsOwn is true when endpoint is on the hub's origin: its host and port, over https (http only on this machine).
+func hubsOwn(hub, endpoint string) bool {
+	h, _ := url.Parse(hub)
+	u, err := url.Parse(endpoint)
+	return err == nil && allowedScheme(u) && u.Host == h.Host && u.User == nil
 }
 
 func getJSON(u string, out any) error {
@@ -456,26 +462,44 @@ func flagOrCurrentHub(hubFlag string) (string, error) {
 	return currentHub()
 }
 
-func runLogin(hubFlag string) error {
+func runLogin(hubFlag string, withCode bool) error {
 	hub, err := flagOrCurrentHub(hubFlag)
 	if err != nil {
 		return err
 	}
 	writeHeader(os.Stdout, colorDepth(os.Stdout), []seg{plain("login")}, nil)
 	fmt.Println()
-	_, err = login(hub)
+	_, err = login(hub, withCode)
 	return err
 }
 
-// login: OAuth 2.1 authorization code + PKCE, with a fresh client registered for a loopback callback.
-// It never reads stdin, so it works without a terminal: the person signs in in the browser. It returns
-// who signed in.
-func login(hub string) (*me, error) {
+// login signs in to the hub and returns who signed in: with a code (device.go) when asked to or when the browser runs on
+// another machine, if the hub can; else through this machine's browser. It never reads stdin, so it works without
+// a terminal.
+func login(hub string, withCode bool) (*me, error) {
 	oauth, err := discover(hub)
 	if err != nil {
 		return nil, err
 	}
+	p := colorDepth(os.Stdout)
+	var c *creds
+	if (withCode || remoteSession()) && oauth.DeviceAuthorizationEndpoint != "" {
+		c, err = codeSignIn(hub, oauth, p)
+	} else {
+		if withCode {
+			printLines(paragraph(2, seg{"The hub at " + hostOf(hub) + " can't sign in with a code, so line-lx signs in through the browser.", p.dim}))
+		}
+		c, err = browserSignIn(hub, oauth, p)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return keepSignIn(hub, oauth, c, p)
+}
 
+// browserSignIn: OAuth 2.1 authorization code + PKCE, with a fresh client registered for a loopback callback.
+// The person signs in in the browser.
+func browserSignIn(hub string, oauth *oauthConfig, p painter) (*creds, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("Can't open a local port for the sign-in callback: %v", err)
@@ -485,7 +509,11 @@ func login(hub string) (*me, error) {
 	port := listener.Addr().(*net.TCPAddr).Port
 	redirectURI := fmt.Sprintf("http://127.0.0.1:%d/callback", port)
 
-	clientID, err := registerClient(oauth.RegistrationEndpoint, redirectURI)
+	clientID, err := registerClient(oauth.RegistrationEndpoint, map[string]any{
+		"client_name":   "line-lx CLI",
+		"redirect_uris": []string{redirectURI},
+		"grant_types":   []string{"authorization_code", "refresh_token"},
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -508,11 +536,11 @@ func login(hub string) (*me, error) {
 	go func() { _ = server.Serve(listener) }()
 	defer server.Shutdown(context.Background())
 
-	p := colorDepth(os.Stdout)
 	// The URL on a line of its own, whole, so it can be copied.
 	fmt.Printf("  Opening your browser to sign in. If it doesn't open, visit:\n  %s\n", authURL)
 	if remoteSession() {
-		// The hub sends the browser back to 127.0.0.1 on this machine, which a browser elsewhere can't reach.
+		// Only with a hub that can't sign in with a code. The hub sends the browser back to 127.0.0.1 on this machine,
+		// which a browser elsewhere can't reach.
 		for _, line := range paragraph(2, seg{fmt.Sprintf("On a remote machine, the browser must reach this machine's port %d: on your computer, run", port), p.dim}) {
 			fmt.Println(line)
 		}
@@ -542,7 +570,14 @@ func login(hub string) (*me, error) {
 	if err != nil {
 		return nil, fmt.Errorf("Sign-in failed: %v.", err)
 	}
-	c.ClientID, c.Resource = clientID, apiResource(hub)
+	c.ClientID = clientID
+	return c, nil
+}
+
+// keepSignIn keeps a sign-in that worked, whichever way it was made: the hub in the config, the tokens in the keychain,
+// and the sign-in it replaces revoked. It returns who signed in.
+func keepSignIn(hub string, oauth *oauthConfig, c *creds, p painter) (*me, error) {
+	c.Resource = apiResource(hub)
 	// The sign-in this one replaces, if any: revoked once the new one is saved.
 	previous, _ := loadCreds(hub)
 	// The hub first: a failed config write must not leave a sign-in the next commands can't find.
@@ -577,7 +612,7 @@ func signInRow(m *me, hub string, c painter) []string {
 }
 
 // remoteSession guesses that the browser runs on another machine: line-lx runs over SSH, or on Linux
-// without a display.
+// without a display. login then signs in with a code.
 func remoteSession() bool {
 	if os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" {
 		return true
@@ -585,13 +620,10 @@ func remoteSession() bool {
 	return runtime.GOOS == "linux" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == ""
 }
 
-func registerClient(endpoint, redirectURI string) (string, error) {
-	body, _ := json.Marshal(map[string]any{
-		"client_name":                "line-lx CLI",
-		"redirect_uris":              []string{redirectURI},
-		"token_endpoint_auth_method": "none",
-		"grant_types":                []string{"authorization_code", "refresh_token"},
-	})
+// registerClient registers a public client for one sign-in (RFC 7591), described by meta, and returns its id.
+func registerClient(endpoint string, meta map[string]any) (string, error) {
+	meta["token_endpoint_auth_method"] = "none"
+	body, _ := json.Marshal(meta)
 	res, err := httpClient.Post(endpoint, "application/json", strings.NewReader(string(body)))
 	if err != nil {
 		return "", fmt.Errorf("Can't reach the hub: %v", err)
