@@ -207,7 +207,7 @@ func TestDoctorGolden(t *testing.T) {
 const syncGolden = `
   ▌▌▌ line-lx  sync · Dev
 
-  ✓  Claude Code   connected · it has every plugin's latest version
+  ✓  Claude Code   connected · every plugin turned on is at its latest version
   ✓  Codex         3 plugins · ~/.codex/skills
                    (1)  notes             v1.2.0   added
                    (2)  tools             v1.1.0   updated from v1.0.0

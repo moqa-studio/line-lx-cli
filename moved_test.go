@@ -70,6 +70,34 @@ func TestTheFormerCloudHubIsRefusedWhenGivenByHand(t *testing.T) {
 	}
 }
 
+// After the move, list and status say the hub moved, not merely "not signed in"; logout forgets the former sign-in,
+// says so, and leaves a config naming the hub, so no command says the hub moved anymore.
+func TestMovedMachineSaysSoAndLogsOut(t *testing.T) {
+	movedMachine(t)
+	_, err := bearer(defaultHub)
+	note, _ := hubNote(statusReport{HubStatus: hubSignedOut, HubMessage: err.Error()})
+	if !strings.Contains(note, "The hub moved to app.line-lx.com") || !strings.Contains(note, "line-lx login") {
+		t.Errorf("note after the move = %q", note)
+	}
+	out := captureStdout(t, func() {
+		if err := runLogout(); err != nil {
+			t.Errorf("logout: %v", err)
+		}
+	})
+	if !strings.Contains(out, "Signed out of the hub's former address, metro-lx-moqastudio-e1425ede.koyeb.app.") || strings.Contains(out, "Not signed in") {
+		t.Errorf("logout after the move:\n%s", out)
+	}
+	if _, err := credGet(formerCloudHub); !errors.Is(err, keyring.ErrNotFound) {
+		t.Errorf("the former sign-in is still there: %v", err)
+	}
+	if savedHub() != defaultHub {
+		t.Errorf("config hub = %q, want %s", savedHub(), defaultHub)
+	}
+	if _, err := bearer(defaultHub); errors.Is(err, errMovedSignIn) {
+		t.Error("after logout, commands still say the hub moved")
+	}
+}
+
 func TestAuthHeaderSendsClaudeCodeToSetup(t *testing.T) {
 	movedMachine(t)
 	if err := saveHub(defaultHub); err != nil {

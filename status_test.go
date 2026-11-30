@@ -249,6 +249,29 @@ func TestMergePlugins(t *testing.T) {
 	if len(plugins) != 1 || plugins[0].State != pluginInstalled {
 		t.Errorf("bundle = %+v", plugins)
 	}
+
+	// Claude Code holding both the former bundle and the new one shows one bundle, the new one, and list shows
+	// neither: a bundle is no plugin of the hub.
+	both := map[string]localPlugin{formerBundlePlugin: {version: "old000", hub: hub}, bundlePlugin: {version: "abc123", hub: hub}}
+	plugins = mergePlugins(claudeTarget, hub, both, hubView{status: hubOK})
+	if len(plugins) != 1 || plugins[0].Name != bundlePlugin || !plugins[0].Bundle {
+		t.Errorf("both bundles = %+v", plugins)
+	}
+	bin := fakeClaude(t)
+	setClaude(t, bin, `[]`, `[{"id":"metro-lx@metro-dev","version":"old000"},{"id":"line-lx@metro-dev","version":"abc123"},{"id":"basics@metro-dev","version":"1.0.0"}]`)
+	installed, err := claudeInstalled("metro-dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := 0
+	for name := range installed {
+		if !isBundle(name) {
+			listed++
+		}
+	}
+	if listed != 1 {
+		t.Errorf("list would show %d plugins of %v, want basics only", listed, installed)
+	}
 }
 
 // TestStatusWithoutHub: signed out, a sign-in the hub refuses, a hub too old for the endpoint (404), one

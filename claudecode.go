@@ -113,11 +113,19 @@ var claudeInstallWait = 3 * time.Minute
 // claude runs the claude CLI; on failure the error carries its stderr. Callers put `--` before
 // positional arguments, so a name can never be read as a flag. Its stdin is empty: it never prompts.
 // A call that takes over claudeTimeout is stopped, and fails.
-func claude(args ...string) ([]byte, error) { return claudeWith(nil, args...) }
+func claude(args ...string) ([]byte, error) { return claudeWith(time.Time{}, nil, args...) }
 
-// claudeWith is claude with these variables added to its environment.
-func claudeWith(env []string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), claudeTimeout)
+// claudeWith is claude with these variables added to its environment, stopped at deadline too when it is set
+// and comes before claudeTimeout: an install or an update never runs past sync's budget.
+func claudeWith(deadline time.Time, env []string, args ...string) ([]byte, error) {
+	limit := claudeTimeout
+	if !deadline.IsZero() {
+		limit = min(limit, time.Until(deadline))
+	}
+	if limit <= 0 {
+		return nil, errBudgetSpent
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "claude", args...)
 	if env != nil {
@@ -129,6 +137,9 @@ func claudeWith(env []string, args ...string) ([]byte, error) {
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if limit < claudeTimeout {
+			return out, errBudgetSpent
+		}
 		return out, fmt.Errorf("`claude %s` didn't finish within %s, so line-lx stopped it. Run it yourself to see what it waits for",
 			strings.Join(args, " "), durationText(claudeTimeout))
 	}
@@ -145,7 +156,11 @@ func claudeWith(env []string, args ...string) ([]byte, error) {
 	return out, nil
 }
 
-// claudeOp is the result line of `claude plugin install|update --json` (Claude Code 2.1.325). An update says
+// errBudgetSpent: sync's installs and updates used up claudeInstallWait; what's left waits for Claude Code's next start.
+var errBudgetSpent = fmt.Errorf("line-lx stopped after %s", durationText(claudeInstallWait))
+
+// claudeOp is the result line of `claude plugin install|update --json` (Claude Code 2.1.268 and later; the nonce and
+// --accept-command from 2.1.271, both in minClaudeVersion, checked in its binary). An update says
 // what it did in updateOutcome (updated, up_to_date…) and its versions. A refusal to run a command the marketplace
 // declares, until a person confirms it, names that command in shownCommand.
 type claudeOp struct {
@@ -154,6 +169,7 @@ type claudeOp struct {
 	OldVersion    string        `json:"oldVersion"`
 	NewVersion    string        `json:"newVersion"`
 	Message       string        `json:"message"`
+	FailureCode   string        `json:"failureCode"`
 	Nonce         string        `json:"nonce"`
 	ShownCommand  *shownCommand `json:"shownCommand"`
 }
@@ -192,14 +208,18 @@ func claudeResultLine(out []byte, nonce string) (claudeOp, bool) {
 	return claudeOp{}, false
 }
 
-// claudePlugin runs `claude plugin <op> --json -- <id>` (install or update), never with -y. When Claude Code asks
-// to confirm line-lx's own headersHelper for this plugin (ownHelper), it runs once more with --accept-command
-// and that command's sha256; any other command is left for the person to review, and said so.
-func claudePlugin(op, id, hub, helper string) (claudeOp, error) {
+// claudePlugin runs `claude plugin <op> --json -- <id>` (install or update), never with -y, and never past
+// deadline. The result line decides, whatever the exit code. When Claude Code waits for a person to confirm
+// line-lx's own headersHelper for this plugin (ownHelper), it runs once more with --accept-command and that
+// command's sha256, within the same deadline; any other command is left for the person to review, and said so.
+func claudePlugin(op, id, hub, helper string, deadline time.Time) (claudeOp, error) {
 	run := func(accept ...string) (claudeOp, error) {
 		nonce := randomString()
 		args := append(append([]string{"plugin", op, "--json"}, accept...), "--", id)
-		out, err := claudeWith([]string{"CLAUDE_CODE_RESULT_NONCE=" + nonce}, args...)
+		out, err := claudeWith(deadline, []string{"CLAUDE_CODE_RESULT_NONCE=" + nonce}, args...)
+		if errors.Is(err, errBudgetSpent) {
+			return claudeOp{}, err
+		}
 		res, ok := claudeResultLine(out, nonce)
 		switch {
 		case !ok && err != nil:
@@ -215,7 +235,7 @@ func claudePlugin(op, id, hub, helper string) (claudeOp, error) {
 	switch sc := res.ShownCommand; {
 	case err == nil || sc == nil:
 		return res, err
-	case sc.ownHelper(id, hub, helper):
+	case res.FailureCode == "entry_helper_unconfirmed" && sc.ownHelper(id, hub, helper):
 		return run("--accept-command", sc.SHA256)
 	default:
 		return res, fmt.Errorf("Claude Code asks you to confirm the command %q for %s, which isn't line-lx's own: run `claude plugin %s %s` to review it",
@@ -708,6 +728,8 @@ type claudeConnected struct {
 	behind     []string       // plugins still behind the hub, because of behindErr: Claude Code updates them at its next start
 	behindErr  error
 	unknown    bool     // Claude Code didn't list its plugins: line-lx can't tell what it has
+	unchecked  []string // plugins installed with no version from the hub to compare with
+	outdated   string   // Claude Code's version, when older than minClaudeVersion
 	comeBack   bool     // line-lx moved it off a marketplace it had: what it installed from there comes back at its next start
 	pending    []string // plugins it installs at its next start instead, because of pendingErr
 	pendingErr error
@@ -717,29 +739,44 @@ type claudeConnected struct {
 // claudeUpdates updates each plugin Claude Code installed from the marketplace whose version isn't the hub's latest
 // (rels): the marketplace first, then each plugin, until deadline. It returns what it updated, from which version to
 // which, and the plugins still behind, with the first reason.
-func claudeUpdates(cat *hubCatalog, installed map[string]string, rels []release, hub, helper string, deadline time.Time) (updated []pluginChange, behind []string, why error) {
+//
+// It looks only at the plugins turned on (enabled): one the person turned off stays as it is. A plugin installed but
+// without a version in rels (none published, or the hub's answer had none) can't be compared: it is in unchecked.
+func claudeUpdates(cat *hubCatalog, installed map[string]string, enabled map[string]json.RawMessage, rels []release, hub, helper string,
+	deadline time.Time) (updated []pluginChange, behind, unchecked []string, why error) {
 	latest := map[string]string{}
 	for _, r := range rels {
 		latest[r.name] = r.version.Version
 	}
 	var todo []string
 	for _, plugin := range cat.plugins {
-		if have, ok := installed[plugin]; ok && latest[plugin] != "" && have != latest[plugin] {
+		have, ok := installed[plugin]
+		switch {
+		case !ok || string(enabled[plugin+"@"+cat.name]) != "true":
+		case latest[plugin] == "":
+			unchecked = append(unchecked, plugin)
+		case have != latest[plugin]:
 			todo = append(todo, plugin)
 		}
 	}
 	if len(todo) == 0 {
-		return nil, nil, nil
+		return nil, nil, unchecked, nil
 	}
-	// A refresh that fails isn't the end: an update refreshes the marketplace itself, and says when it can't.
-	_, _ = claude("plugin", "marketplace", "update", "--", cat.name)
+	// The marketplace first, so the updates find the new versions. A refresh that fails doesn't stop them: an update
+	// refreshes it too. But its reason is the one to give when they find nothing newer.
+	var refreshErr error
+	if time.Now().Before(deadline) {
+		_, refreshErr = claudeWith(deadline, nil, "plugin", "marketplace", "update", "--", cat.name)
+	}
 	for _, plugin := range todo {
-		err := fmt.Errorf("line-lx stopped updating after %s", durationText(claudeInstallWait))
-		var res claudeOp
-		if time.Now().Before(deadline) {
-			res, err = claudePlugin("update", plugin+"@"+cat.name, hub, helper)
-		}
-		if err == nil && res.UpdateOutcome != "updated" {
+		res, err := claudePlugin("update", plugin+"@"+cat.name, hub, helper, deadline)
+		switch {
+		case err != nil, res.UpdateOutcome == "updated":
+		case refreshErr != nil:
+			err = fmt.Errorf("Claude Code couldn't refresh the hub's marketplace: %w", refreshErr)
+		case clean(res.NewVersion) == "":
+			err = errors.New("Claude Code's marketplace doesn't have a newer version yet")
+		default:
 			err = fmt.Errorf("Claude Code's marketplace still has %s %s", plugin, clean(res.NewVersion))
 		}
 		if err != nil {
@@ -751,7 +788,7 @@ func claudeUpdates(cat *hubCatalog, installed map[string]string, rels []release,
 		}
 		updated = append(updated, pluginChange{name: plugin, version: clean(res.NewVersion), from: clean(res.OldVersion), action: "updated"})
 	}
-	return updated, behind, why
+	return updated, behind, unchecked, why
 }
 
 // claudeConnect connects Claude Code to the hub, and says what it did. Running it again changes nothing, but
@@ -787,6 +824,9 @@ func claudeConnect(api *hubClient, rels []release) (claudeConnected, error) {
 		if err != nil {
 			return done, err
 		}
+		// Older than minClaudeVersion: no --json result to read, so line-lx installs as it always did and leaves
+		// updates to Claude Code (sync says to update it).
+		done.outdated = claudeOutdated()
 		for _, m := range list {
 			switch {
 			case m.Name == cat.name && m.Source == "url" && strings.TrimRight(m.URL, "/") == marketplaceURL(api.hub):
@@ -850,8 +890,15 @@ func claudeConnect(api *hubClient, rels []release) (claudeConnected, error) {
 				continue
 			}
 			err := fmt.Errorf("line-lx stopped installing after %s", durationText(claudeInstallWait))
-			if time.Now().Before(deadline) {
-				_, err = claudePlugin("install", plugin+"@"+cat.name, api.hub, helper)
+			switch {
+			case !time.Now().Before(deadline):
+			case done.outdated != "":
+				_, err = claudeWith(deadline, nil, "plugin", "install", "--", plugin+"@"+cat.name)
+			default:
+				_, err = claudePlugin("install", plugin+"@"+cat.name, api.hub, helper, deadline)
+			}
+			if errors.Is(err, errBudgetSpent) {
+				err = fmt.Errorf("line-lx stopped installing after %s", durationText(claudeInstallWait))
 			}
 			switch {
 			case err == nil:
@@ -867,8 +914,9 @@ func claudeConnect(api *hubClient, rels []release) (claudeConnected, error) {
 	// Each installed plugin behind the hub's latest version, as `list` shows it: Claude Code would update it only at
 	// its next start. Its marketplace is refreshed first, so the update finds the new version; each update applies
 	// when Claude Code starts again.
-	if now && err == nil {
-		done.updated, done.behind, done.behindErr = claudeUpdates(cat, installed, rels, api.hub, helper, deadline)
+	if now && err == nil && done.outdated == "" {
+		enabled, _ := settingsObject(s, "enabledPlugins", path)
+		done.updated, done.behind, done.unchecked, done.behindErr = claudeUpdates(cat, installed, enabled, rels, api.hub, helper, deadline)
 	}
 	// line-lx's former folder, once Claude Code no longer reads plugins from it.
 	if onPath {

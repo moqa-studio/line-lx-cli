@@ -1,6 +1,6 @@
 # line-lx
 
-The command-line client for [Line-LX](https://line-lx.com/), the agent plugin registry for companies. It asks your company's Line-LX hub which plugins you should have, fetches them and writes them for Codex and pi, and connects Claude Code to the hub, which then gets them by itself. It moves files; the hub makes every decision.
+The command-line client for [line-lx](https://line-lx.com/), the agent plugin registry for companies. It asks your company's line-lx hub which plugins you should have, fetches them and writes them for Codex and pi, and connects Claude Code to the hub, which then gets them by itself. It moves files; the hub makes every decision.
 
 Releases are signed and versioned, for macOS and Linux, on amd64 and arm64.
 
@@ -210,9 +210,9 @@ Claude Code gets the plugins from the hub's marketplace by itself. `line-lx setu
 - each plugin of the marketplace, `<plugin>@metro-<workspace>`, enabled, so the first Claude Code session brings them all. A plugin you turned off stays off, and line-lx removes the ones gone from the hub.
 - the plugin `line-lx@metro-<workspace>`, enabled (`metro-lx@metro-<workspace>` on a hub from before the rename, which line-lx moves to the new name once the hub serves it). It depends on every plugin of your workspace, so a plugin published later comes when Claude Code auto-updates. `line-lx sync` installs anything still missing at once.
 
-New versions of the installed plugins come from Claude Code's auto-update, when it starts. `line-lx sync` doesn't wait for that: it installs what's missing, then refreshes the marketplace and updates each plugin behind the hub's latest version (`claude plugin update`), and shows each one with its versions. Claude Code runs an updated plugin from its next start: restart it. Installs and updates share one 3-minute budget; what's left comes at Claude Code's next start, and `sync` says so.
+New versions of the installed plugins come from Claude Code's auto-update, when it starts. `line-lx sync` doesn't wait for that: it installs what's missing, then refreshes the marketplace and updates each plugin behind the hub's latest version (`claude plugin update`), and shows each one with its versions. Claude Code runs an updated plugin from its next start: restart it. It updates only plugins you turned on, and says when the hub gave no version to compare one with. Installs, the marketplace refresh and the updates share one 3-minute budget, each call stopped at its end; what's left comes at Claude Code's next start, and `sync` says so, with the reason. With a Claude Code older than 2.1.319, `sync` installs as before and updates nothing.
 
-If Claude Code asks to confirm the command that fetches a plugin, line-lx confirms only its own, `<path to line-lx> auth-header`, the one it wrote into the marketplace's settings, for an archive on your hub (`--accept-command` with the command's sha256, for that one plugin). It never passes `-y`. Any other command is left for you to review: `sync` says which, and how.
+If Claude Code asks to confirm the command that fetches a plugin, line-lx confirms only its own, `<path to line-lx> auth-header`, the one it wrote into the marketplace's settings, for an archive on your hub, when Claude Code reports it unconfirmed (`--accept-command` with the command's sha256, for that one plugin). It never passes `-y`. Any other command is left for you to review: `sync` says which, and how.
 
 Claude Code fetches the marketplace when it starts, and needs version 2.1.319 or later: an older one doesn't install a plugin published after setup by itself. `setup`, `sync` and `doctor` tell you when yours is older. The first time, the plugins come in a new Claude Code session: `claude plugin marketplace add` refuses a marketplace whose settings entry has a `headersHelper`, so line-lx can't add it to the running Claude Code. line-lx keeps the other settings, but rewrites `settings.json` formatted, with its keys sorted. It leaves Claude Code alone when it already has another marketplace under the hub's name.
 
@@ -285,7 +285,7 @@ A report says only which plugin and version, which skill or MCP tool, the kind o
 
 Two environment variables, for CI and managed machines:
 
-- `LINE_LX_HUB`: the hub's URL, `https://host[/path]` (`http` only for localhost). Without it, line-lx uses the hub saved by `--hub`, else the Line-LX cloud hub, `https://app.line-lx.com`. The hub's former address, `https://metro-lx-moqastudio-e1425ede.koyeb.app`, is refused here: set the new one.
+- `LINE_LX_HUB`: the hub's URL, `https://host[/path]` (`http` only for localhost). Without it, line-lx uses the hub saved by `--hub`, else the line-lx cloud hub, `https://app.line-lx.com`. The hub's former address, `https://metro-lx-moqastudio-e1425ede.koyeb.app`, is refused here: set the new one.
 - `LINE_LX_TOKEN`: a token for the hub's API (resource `<hub>/api`) that every command uses instead of the keychain. It needs `LINE_LX_HUB` and goes only to that hub.
 
 ## Where it stores things

@@ -95,9 +95,10 @@ func newFakeHub(t *testing.T, token string) *fakeHub {
 // fakeClaude puts a `claude` on PATH that records its arguments and answers the two list commands
 // with the files markets.json and plugins.json, and --version with the file version (else 2.1.322). A
 // call whose arguments are in the file fail fails. An install or an update answers its --json line with the
-// nonce line-lx gave it: an update from 1.0.0 to the version in the file latest (else 1.1.0). With the file
-// shown, an install or an update without --accept-command refuses with that file's line (NONCE replaced) as
-// Claude Code does for a command a person must confirm. It returns the folder holding them.
+// nonce line-lx gave it: an update from 1.0.0 to the version in the file latest (else 1.1.0), exiting 1 all the
+// same with the file okexit; with the file uptodate, "up_to_date" at that file's version. With the file shown,
+// an install or an update without --accept-command refuses with that file's line (NONCE replaced) as Claude
+// Code does for a command a person must confirm. setClaude clears these. It returns the folder holding them.
 func fakeClaude(t *testing.T) string {
 	t.Helper()
 	bin := t.TempDir()
@@ -114,8 +115,13 @@ esac
 case "$*" in
   "plugin install --json "*) printf '{"command":"install","outcome":"ok","nonce":"%s"}\n' "$CLAUDE_CODE_RESULT_NONCE" ;;
   "plugin update --json "*)
+    if [ -f '` + bin + `/uptodate' ]; then
+      printf '{"command":"update","outcome":"ok","updateOutcome":"up_to_date","oldVersion":"1.0.0","newVersion":"%s","nonce":"%s"}\n' "$(/bin/cat '` + bin + `/uptodate')" "$CLAUDE_CODE_RESULT_NONCE"
+      exit 0
+    fi
     latest=1.1.0; if [ -f '` + bin + `/latest' ]; then latest=$(/bin/cat '` + bin + `/latest'); fi
-    printf 'Plugin updated.\n{"command":"update","outcome":"ok","updateOutcome":"updated","oldVersion":"1.0.0","newVersion":"%s","nonce":"%s"}\n' "$latest" "$CLAUDE_CODE_RESULT_NONCE" ;;
+    printf 'Plugin updated.\n{"command":"update","outcome":"ok","updateOutcome":"updated","oldVersion":"1.0.0","newVersion":"%s","nonce":"%s"}\n' "$latest" "$CLAUDE_CODE_RESULT_NONCE"
+    if [ -f '` + bin + `/okexit' ]; then exit 1; fi ;;
 esac
 `
 	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
@@ -128,7 +134,9 @@ esac
 
 func setClaude(t *testing.T, bin, markets, plugins string) {
 	t.Helper()
-	os.Remove(filepath.Join(bin, "shown"))
+	for _, name := range []string{"shown", "uptodate", "okexit", "fail"} {
+		os.Remove(filepath.Join(bin, name))
+	}
 	for name, data := range map[string]string{"markets.json": markets, "plugins.json": plugins, "argv": ""} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(data), 0o644); err != nil {
 			t.Fatal(err)
@@ -252,14 +260,14 @@ func TestSyncConnectsClaudeCode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sync: %v\n%s", err, out)
 	}
-	if argv := read(t, filepath.Join(bin, "argv")); !strings.HasSuffix(argv, "plugin list --json\nplugin install --json -- notes@metro-dev\n--version\n") ||
+	if argv := read(t, filepath.Join(bin, "argv")); !strings.HasSuffix(argv, "--version\nplugin list --json\nplugin install --json -- notes@metro-dev\n") ||
 		strings.Contains(argv, "basics@") || strings.Contains(argv, "tools@") || strings.Contains(argv, "line-lx@") {
 		t.Errorf("claude wasn't asked to install the missing plugins only; it got:\n%s", argv)
 	}
 	if read(t, settings) != before {
 		t.Error("an up-to-date sync rewrote the settings")
 	}
-	if !strings.Contains(out, "connected · it has every plugin's latest version\n") || !strings.Contains(out, "→ Run /reload-plugins in Claude Code, or restart it.") {
+	if !strings.Contains(out, "connected · every plugin turned on is at its latest version\n") || !strings.Contains(out, "→ Run /reload-plugins in Claude Code, or restart it.") {
 		t.Errorf("output:\n%s", out)
 	}
 

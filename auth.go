@@ -629,12 +629,25 @@ func runLogout() error {
 	fmt.Println()
 	// Forget the sign-in first, so being offline never keeps it; then revoke what's in memory.
 	c, _ := loadCreds(hub)
+	// The cloud hub's former address: its sign-in goes, with nothing to revoke there (it answers 410), and the config
+	// that still names it now names the hub, so no command says the hub moved anymore.
+	movedOut := false
 	if hub == defaultHub {
-		_ = credDelete(formerCloudHub) // the cloud hub's former address: nothing to revoke there
+		movedOut = credDelete(formerCloudHub) == nil
+		if hubMovedHere(hub) {
+			if err := saveHub(defaultHub); err != nil {
+				return err
+			}
+		}
+	}
+	if movedOut {
+		fmt.Println(new(row).at(2, p.mark(checkOK)).at(5, plain("Signed out of the hub's former address, "+hostOf(formerCloudHub)+".")).String())
 	}
 	err = credDelete(hub)
 	if errors.Is(err, keyring.ErrNotFound) {
-		fmt.Println(new(row).at(2, p.mark(checkNone)).at(5, plain("Not signed in to "+hostOf(hub)+".")).String())
+		if !movedOut {
+			fmt.Println(new(row).at(2, p.mark(checkNone)).at(5, plain("Not signed in to "+hostOf(hub)+".")).String())
+		}
 		return nil
 	}
 	if err != nil {

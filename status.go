@@ -558,6 +558,11 @@ func mergePlugins(target, hub string, local map[string]localPlugin, hv hubView) 
 	for name := range local {
 		names[name] = true
 	}
+	// Claude Code still holding the former bundle next to the new one (until it drops it, or the next sync does):
+	// one bundle, the new one.
+	if _, both := local[bundlePlugin]; both && target == claudeTarget {
+		delete(names, formerBundlePlugin)
+	}
 	for name := range ha.plugins {
 		names[name] = true
 	}
@@ -734,6 +739,9 @@ func hubNote(r statusReport) (note, cause string) {
 	case hubOK:
 		return "", ""
 	case hubSignedOut:
+		if r.HubMessage == errMovedSignIn.msg {
+			return "The hub moved to " + hostOf(defaultHub) + ", so " + alone + " Run `line-lx login` to sign in there.", ""
+		}
 		return "Not signed in, so " + alone + " Run `line-lx login` to compare it with the hub.", ""
 	case hubRefused:
 		return "The hub didn't accept your sign-in, so " + alone + " Run `line-lx login`.", ""

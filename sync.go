@@ -97,7 +97,7 @@ func syncAll(api *hubClient) ([]*agentResult, error) {
 		case err != nil:
 			res.err, res.failed = err.Error(), 1
 		default:
-			res.claude, res.outdated = &done, claudeOutdated()
+			res.claude, res.outdated = &done, done.outdated
 		}
 		s.stop()
 		show(res)
@@ -210,10 +210,14 @@ func syncRows(r *agentResult, lines map[string]string, c painter) []string {
 		case !r.claude.now:
 		case r.claude.unknown:
 			how = "it gets new versions at its next start"
+		case r.claude.outdated != "":
+			how = "it gets new versions at its next start"
 		case waiting > 0:
 			how = plural(waiting, "plugin") + " wait for its next start"
+		case len(r.claude.unchecked) > 0:
+			how = plural(len(r.claude.unchecked), "plugin") + " not compared with the hub"
 		default:
-			how = "it has every plugin's latest version"
+			how = "every plugin turned on is at its latest version"
 		}
 		add(checkRow(c, checkOK, name, plain("connected"), seg{" · " + how, c.dim}))
 		add(changeRows(r.claude.updated, lines, c))
@@ -222,6 +226,9 @@ func syncRows(r *agentResult, lines map[string]string, c painter) []string {
 			add(fixRow(c, checkCol, "Restart Claude Code to run the new versions."))
 		case r.claude.reload:
 			add(fixRow(c, checkCol, "Run /reload-plugins in Claude Code, or restart it."))
+		}
+		if len(r.claude.unchecked) > 0 && waiting == 0 {
+			add(noteRow(c, checkCol, fmt.Sprintf("No version from the hub for %s: line-lx couldn’t compare.", strings.Join(r.claude.unchecked, ", "))))
 		}
 		if len(r.claude.behind) > 0 {
 			add(noteRow(c, checkCol, fmt.Sprintf("It updates %s at its next start instead (%v).", strings.Join(r.claude.behind, ", "), r.claude.behindErr)))
