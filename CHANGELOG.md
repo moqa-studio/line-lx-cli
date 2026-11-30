@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-To be released as 0.4.4.
+## [0.4.4] - 2026-11-30
 
 ### Changed
 
@@ -121,7 +121,8 @@ To be released as 0.4.4.
 - Delivery of a Metro-LX hub's plugins to Claude Code, Codex and pi.
 - Signed releases for macOS and Linux, on amd64 and arm64, with SBOMs and build provenance.
 
-[Unreleased]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.3...HEAD
+[Unreleased]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.4...HEAD
+[0.4.4]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.0...v0.4.1
