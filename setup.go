@@ -10,7 +10,7 @@ import (
 // say in plain words what each agent got and what to do next. It never reads stdin and needs no terminal,
 // and running it again is safe. Its exit code is sync's, except that no agent on the machine isn't a
 // failure here: the sign-in worked, and there's just nothing to write to yet.
-func runSetup(hubFlag string) error {
+func runSetup(hubFlag string, withCode bool) error {
 	hub, err := flagOrCurrentHub(hubFlag)
 	if err != nil {
 		return err
@@ -18,7 +18,7 @@ func runSetup(hubFlag string) error {
 	c := colorDepth(os.Stdout)
 	writeHeader(os.Stdout, c, []seg{plain("setup")}, nil)
 	fmt.Println()
-	api, m, err := signedIn(hub)
+	api, m, err := signedIn(hub, withCode)
 	if err != nil {
 		return err
 	}
@@ -41,10 +41,10 @@ func runSetup(hubFlag string) error {
 	return err
 }
 
-// signedIn returns a client for the hub and who the person is there, signing in through the browser only
-// when there's no usable sign-in: none in the keychain, an expired one that won't refresh, or one the hub
-// refuses.
-func signedIn(hub string) (*hubClient, *me, error) {
+// signedIn returns a client for the hub and who the person is there, signing in as login does (in the browser, or
+// with a code) only when there's no usable sign-in: none in the keychain, an expired one that won't refresh, or one
+// the hub refuses.
+func signedIn(hub string, withCode bool) (*hubClient, *me, error) {
 	token, err := bearer(hub)
 	if err == nil {
 		api := &hubClient{hub: hub, token: token}
@@ -59,11 +59,11 @@ func signedIn(hub string) (*hubClient, *me, error) {
 	}
 	var none errNotSignedIn
 	var refused errSignInRefused
-	// LINE_LX_TOKEN is CI's: a browser sign-in never replaces it.
+	// LINE_LX_TOKEN is CI's: a sign-in never replaces it.
 	if os.Getenv("LINE_LX_TOKEN") != "" || !errors.As(err, &none) && !errors.As(err, &refused) {
 		return nil, nil, err
 	}
-	m, err := login(hub)
+	m, err := login(hub, withCode)
 	if err != nil {
 		return nil, nil, err
 	}

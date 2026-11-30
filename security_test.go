@@ -480,7 +480,7 @@ func TestLoginRevokesThePreviousSignIn(t *testing.T) {
 	if err := saveCreds(srv.URL, &creds{ClientID: "old-client", RefreshToken: "old-r", Resource: srv.URL + "/api"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := login(srv.URL); err != nil {
+	if _, err := login(srv.URL, false); err != nil {
 		t.Fatal(err)
 	}
 	if revoked.Get("token") != "old-r" || revoked.Get("client_id") != "old-client" || revoked.Get("token_type_hint") != "refresh_token" {

@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+To be released as 0.4.5.
+
+### Added
+
+- `login` and `setup` sign you in with a code on a machine whose browser is elsewhere, such as one reached over SSH (OAuth device authorization, RFC 8628). They show the hub's `/device` page and a code (`WDJB-MJHT`): open the page on any device, enter the code and approve. line-lx asks the hub every 5 seconds (5 more each time the hub says to slow down), and stops when you approve, deny, or the code expires after 10 minutes. It does so over SSH (`SSH_CONNECTION` or `SSH_TTY`), on Linux without a display, or with `--device`, and replaces the `ssh -N -L` advice. Each sign-in registers its own client, named `line-lx on <hostname>`, which the approval page shows. The page and the hub's device endpoint must be on the hub's own address, or line-lx refuses them, and it never prints a link with the code in it. A hub without code sign-in gets the browser sign-in, as before. Once approved, the sign-in is kept as a browser one is: saved, the hub remembered, the previous sign-in revoked. See [Sign in from a remote machine](README.md#sign-in-from-a-remote-machine).
+
 ## [0.4.4] - 2026-11-30
 
 ### Changed
