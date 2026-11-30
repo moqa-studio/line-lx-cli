@@ -12,7 +12,7 @@ import (
 
 // --- The look: what every command's output for people is made of. ---
 //
-// One header with the metro-lx mark, cards with rounded edges, line badges, part chips, check rows, and bars, laid out
+// One header with the line-lx mark, cards with rounded edges, line badges, part chips, check rows, and bars, laid out
 // in 80 columns. The colors are the web app's (front/src/index.css). A color never goes without its glyph or its word,
 // so the output says the same without color. Text that comes from the hub, from `claude` or from files is cleaned
 // (clean) before it gets here.
@@ -33,7 +33,7 @@ var (
 	failRed     = rgb{0xe6, 0x00, 0x09} // --danger: failed, blocked
 	skillPastel = rgb{0x9e, 0xdf, 0xfd} // --part-skill
 	hookPastel  = rgb{0x9e, 0xeb, 0xc0} // --part-hook
-	// The metro-lx mark: three strokes, as on the landing.
+	// The line-lx mark: three strokes, as on the landing.
 	markColors = [3]rgb{{0x6f, 0xa3, 0xff}, {0xf2, 0xc5, 0x00}, {0xf9, 0x7c, 0x2b}}
 )
 
@@ -270,14 +270,14 @@ func paragraph(col int, segs ...seg) []string {
 
 // --- The pieces ---
 
-// header is the first line of a screen: the metro-lx mark, the title, and on the right, ending at column 78, who or
+// header is the first line of a screen: the line-lx mark, the title, and on the right, ending at column 78, who or
 // what it's about. writeHeader puts a blank line before it, between the command and its output.
 func header(c painter, title, right []seg) string {
 	r := new(row).at(2)
 	for _, m := range markColors {
 		r.add(seg{"▌", func(s string) string { return c.fg(m, s) }})
 	}
-	r.add(plain(" "), seg{"metro-lx", c.bold})
+	r.add(plain(" "), seg{"line-lx", c.bold})
 	if len(title) > 0 {
 		r.add(plain("  ")).add(title...)
 	}

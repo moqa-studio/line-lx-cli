@@ -164,7 +164,7 @@ func renderUsage(w io.Writer, r runsReport, c painter) {
 		if p.Line != nil {
 			line = *p.Line
 		}
-		fmt.Fprintln(w, new(row).at(2, c.badge(line, p.Name == bundlePlugin && p.Line == nil)).at(7, seg{p.Name, c.bold}).
+		fmt.Fprintln(w, new(row).at(2, c.badge(line, isBundle(p.Name) && p.Line == nil)).at(7, seg{p.Name, c.bold}).
 			at(bar, seg{eighths(p.Runs, most, usageBars), c.stroke(line)}).right(end, plain(fmt.Sprint(p.Runs))).String())
 		fmt.Fprintln(w)
 	}

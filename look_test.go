@@ -48,7 +48,7 @@ func golden(t *testing.T, name, got, want string) {
 
 // statusGolden is the fixture machine, side by side with the hub, at statusNow, without color.
 const statusGolden = `
-  ▌▌▌ metro-lx  Dev                                         signed in as Robin
+  ▌▌▌ line-lx  Dev                                          signed in as Robin
       hub  HUB
 
   ━───────  2 of 11 up to date · 3 behind · 5 not installed · 1 not in the hub
@@ -67,7 +67,7 @@ const statusGolden = `
   │        ●  help                             ✗ Flagged · Cisco in part     │
   │                                              1 high                      │
   │                                                                          │
-  │   ◎   metro-lx   13cd9935af1d              behind           12 Nov 2026  │
+  │   ◎   line-lx    13cd9935af1d              behind           12 Nov 2026  │
   │        ▲  PostToolUse                      runs line-lx report-usage     │
   │        ▲  PostToolUseFailure               runs line-lx report-usage     │
   │                                                                          │
@@ -130,7 +130,7 @@ func TestStatusGolden(t *testing.T) {
 }
 
 const usageGolden = `
-  ▌▌▌ metro-lx  Your runs · last 7 days                                53 runs
+  ▌▌▌ line-lx  Your runs · last 7 days                                 53 runs
 
   (1)  notes             ████████████████████████████████████████   35
 
@@ -176,7 +176,7 @@ func TestUsageGolden(t *testing.T) {
 }
 
 const doctorGolden = `
-  ▌▌▌ metro-lx  doctor
+  ▌▌▌ line-lx  doctor
 
   ✓  Hub           hub.example.com · reachable
   ✗  Sign-in       from an earlier line-lx
@@ -205,9 +205,9 @@ func TestDoctorGolden(t *testing.T) {
 }
 
 const syncGolden = `
-  ▌▌▌ metro-lx  sync · Dev
+  ▌▌▌ line-lx  sync · Dev
 
-  ✓  Claude Code   connected · it installs new versions itself
+  ✓  Claude Code   connected · every plugin turned on is at its latest version
   ✓  Codex         3 plugins · ~/.codex/skills
                    (1)  notes             v1.2.0   added
                    (2)  tools             v1.1.0   updated from v1.0.0

@@ -1,6 +1,6 @@
 // Command line-lx puts a company's agent plugins on a developer's machine.
 //
-// It asks the Metro-LX hub what this person should have, fetches it and writes it for Codex
+// It asks the line-lx hub what this person should have, fetches it and writes it for Codex
 // and pi, and connects Claude Code to the hub, which then gets it by itself. It moves files;
 // the hub makes every decision: it never opens a SKILL.md, translates formats or decides permissions.
 //
@@ -35,11 +35,11 @@ func main() {
 	var hubFlag string
 	login := &cobra.Command{
 		Use:   "login",
-		Short: "Sign in to the Metro-LX hub in your browser",
+		Short: "Sign in to the line-lx hub in your browser",
 		Args:  cobra.NoArgs,
 		RunE:  func(*cobra.Command, []string) error { return runLogin(hubFlag) },
 	}
-	login.Flags().StringVar(&hubFlag, "hub", "", "the Metro-LX hub's URL (remembered for the next commands)")
+	login.Flags().StringVar(&hubFlag, "hub", "", "the line-lx hub's URL (remembered for the next commands)")
 
 	setup := &cobra.Command{
 		Use:   "setup",
@@ -47,7 +47,7 @@ func main() {
 		Args:  cobra.NoArgs,
 		RunE:  func(*cobra.Command, []string) error { return runSetup(hubFlag) },
 	}
-	setup.Flags().StringVar(&hubFlag, "hub", "", "the Metro-LX hub's URL (remembered for the next commands)")
+	setup.Flags().StringVar(&hubFlag, "hub", "", "the line-lx hub's URL (remembered for the next commands)")
 
 	// The hub's hook runs it after each use: whatever its flags, arguments or input, it exits 0.
 	var agentFlag, workspaceFlag string
@@ -103,7 +103,7 @@ func main() {
 	root.AddCommand(
 		setup,
 		login,
-		&cobra.Command{Use: "logout", Short: "Forget this machine's sign-in to the Metro-LX hub", Args: cobra.NoArgs,
+		&cobra.Command{Use: "logout", Short: "Forget this machine's sign-in to the line-lx hub", Args: cobra.NoArgs,
 			RunE: func(*cobra.Command, []string) error { return runLogout() }},
 		&cobra.Command{Use: "whoami", Short: "Show who you are signed in as", Args: cobra.NoArgs,
 			RunE: func(*cobra.Command, []string) error { return runWhoami() }},
@@ -113,7 +113,7 @@ func main() {
 			RunE: func(*cobra.Command, []string) error { return runList() }},
 		status,
 		usage,
-		&cobra.Command{Use: "doctor", Short: "Check the Metro-LX hub, your sign-in and each agent", Args: cobra.NoArgs,
+		&cobra.Command{Use: "doctor", Short: "Check the line-lx hub, your sign-in and each agent", Args: cobra.NoArgs,
 			RunE: func(*cobra.Command, []string) error { return runDoctor() }},
 		&cobra.Command{Use: "auth-header", Short: "Print your sign-in as an HTTP header: what Claude Code runs to sign in to the hub", Args: cobra.NoArgs,
 			RunE: func(*cobra.Command, []string) error { return runAuthHeader() }},

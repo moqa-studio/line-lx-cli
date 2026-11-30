@@ -125,7 +125,7 @@ func usageMachine(t *testing.T, hub string) string {
 	cache := filepath.Join(claude, "plugins", "cache")
 	notes := filepath.Join(cache, "metro-dev", "notes", "1.2.0")
 	other := filepath.Join(cache, "elsewhere", "other", "0.1.0")
-	bundle := filepath.Join(cache, "metro-dev", "metro-lx", "13cd9935af1d")
+	bundle := filepath.Join(cache, "metro-dev", "line-lx", "13cd9935af1d")
 
 	putFile(t, filepath.Join(claude, "plugins", "known_marketplaces.json"), `{
   "metro-dev": {"source": {"source": "url", "url": "`+marketplaceURL(hub)+`", "headersHelper": "/opt/homebrew/bin/line-lx auth-header"}, "installLocation": "`+claude+`/plugins/marketplaces/metro-dev", "autoUpdate": true},
@@ -133,7 +133,7 @@ func usageMachine(t *testing.T, hub string) string {
 }`)
 	putFile(t, filepath.Join(claude, "plugins", "installed_plugins.json"), `{"version": 2, "plugins": {
   "notes@metro-dev": [{"scope": "user", "installPath": "`+notes+`", "version": "1.2.0"}],
-  "metro-lx@metro-dev": [{"scope": "user", "installPath": "`+bundle+`", "version": "13cd9935af1d"}],
+  "line-lx@metro-dev": [{"scope": "user", "installPath": "`+bundle+`", "version": "13cd9935af1d"}],
   "other@elsewhere": [{"scope": "user", "installPath": "`+other+`", "version": "0.1.0"}]
 }}`)
 	putFile(t, filepath.Join(notes, ".claude-plugin", "plugin.json"), `{"name": "notes", "version": "1.2.0", "description": ""}`)
@@ -141,7 +141,7 @@ func usageMachine(t *testing.T, hub string) string {
 	putFile(t, filepath.Join(notes, "skills", "board-apple-ads", "SKILL.md"), "---\nname: apple-ads-board\ndescription: Ads\n---\nAds.\n")
 	putFile(t, filepath.Join(notes, "skills", "summary", "SKILL.md"), "---\nname: notes:sum\n---\nSum up.\n")
 	putFile(t, filepath.Join(notes, ".mcp.json"), `{"mcpServers": {"db": {"command": "db-server"}}}`)
-	putFile(t, filepath.Join(bundle, ".claude-plugin", "plugin.json"), `{"name": "metro-lx", "dependencies": ["notes"]}`)
+	putFile(t, filepath.Join(bundle, ".claude-plugin", "plugin.json"), `{"name": "line-lx", "dependencies": ["notes"]}`)
 	putFile(t, filepath.Join(other, "skills", "lint", "SKILL.md"), "---\nname: lint\n---\n")
 	putFile(t, filepath.Join(other, ".mcp.json"), `{"mcpServers": {"db": {"command": "other-db"}}}`)
 	putFile(t, filepath.Join(claude, "skills", "hello", "SKILL.md"), "---\nname: hello\n---\n")
@@ -191,7 +191,7 @@ func TestReportUsage(t *testing.T) {
 		{"a server the plugin doesn't declare", hookJSON(hookMCP, "mcp__plugin_notes_files__read", src), ""},
 		{"a skill the plugin doesn't have", hookJSON(hookSkill, "notes:nope", src), ""},
 		{"a path for a name", hookJSON(hookSkill, "notes:../../../skills/hello", src), ""},
-		{"the bundle", hookJSON(hookSkill, "metro-lx:jot", src), ""},
+		{"the bundle", hookJSON(hookSkill, "line-lx:jot", src), ""},
 		{"a built-in command", hookJSON(hookTyped, "help", src), ""},
 		{"another tool", hookJSON(hookBash, "", src), ""},
 		{"not JSON", "secret plans", ""},
