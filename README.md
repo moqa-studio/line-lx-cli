@@ -1,6 +1,6 @@
 # line-lx
 
-The command-line client for [Metro-LX](https://metro-lx.moqa.studio/), the agent plugin registry for companies. It asks your company's Metro-LX hub which plugins you should have, fetches them and writes them for Codex and pi, and connects Claude Code to the hub, which then gets them by itself. It moves files; the hub makes every decision.
+The command-line client for [Line-LX](https://line-lx.com/), the agent plugin registry for companies. It asks your company's Line-LX hub which plugins you should have, fetches them and writes them for Codex and pi, and connects Claude Code to the hub, which then gets them by itself. It moves files; the hub makes every decision.
 
 Releases are signed and versioned, for macOS and Linux, on amd64 and arm64.
 
@@ -75,7 +75,7 @@ Each archive also has an SBOM in the release, `<archive>.sbom.json`.
 
 Agents are used only when found on the machine: Claude Code (`~/.claude` exists, or `claude` is on the PATH), Codex (`~/.codex` exists) and pi (`~/.pi/agent` exists). line-lx only changes folders carrying its stamp, and only for the hub that wrote them.
 
-Every command but `auth-header`, `report-usage`, `notice` and `completion` prints for people, with one look: the metro-lx mark, then rows of checks (✓ ok, ✗ failed, ! a warning, · nothing to check) with the fix under each problem, or cards. It fits in 80 columns with normal data: names and versions are never cut, so a long one widens its column; other text is cut with "…" or wrapped. It has color only on a terminal, when `NO_COLOR` isn't set and `TERM` isn't `dumb`: 24-bit when `COLORTERM` is `truecolor` or `24bit`, else the closest of xterm's 256 colors. Green is kept for what's connected, set up, up to date or ok, and red for what failed. Without color, the shapes and words say the same, and a plugin's route shows in brackets, `(1)`. `sync` shows a spinner on the agent it's working on only on a terminal with color.
+Every command but `auth-header`, `report-usage`, `notice` and `completion` prints for people, with one look: the line-lx mark, then rows of checks (✓ ok, ✗ failed, ! a warning, · nothing to check) with the fix under each problem, or cards. It fits in 80 columns with normal data: names and versions are never cut, so a long one widens its column; other text is cut with "…" or wrapped. It has color only on a terminal, when `NO_COLOR` isn't set and `TERM` isn't `dumb`: 24-bit when `COLORTERM` is `truecolor` or `24bit`, else the closest of xterm's 256 colors. Green is kept for what's connected, set up, up to date or ok, and red for what failed. Without color, the shapes and words say the same, and a plugin's route shows in brackets, `(1)`. `sync` shows a spinner on the agent it's working on only on a terminal with color.
 
 ## Status
 
@@ -83,7 +83,7 @@ Every command but `auth-header`, `report-usage`, `notice` and `completion` print
 
 ```
 
-  ▌▌▌ metro-lx  Acme                                          signed in as Ada
+  ▌▌▌ line-lx  Acme                                           signed in as Ada
       hub  hub.example.com
 
   ━━━━━━━━━━────────────────  2 of 5 up to date · 2 behind · 1 not installed
@@ -98,7 +98,7 @@ Every command but `auth-header`, `report-usage`, `notice` and `completion` print
   │        ●  board-apple-ads                ! To review · 1 medium          │
   │        ●  capture                        ✓ No findings                   │
   │                                                                          │
-  │   ◎   metro-lx         13cd9935af1d      up to date           yesterday  │
+  │   ◎   line-lx          13cd9935af1d      up to date           yesterday  │
   │        ▲  SessionStart                   runs line-lx notice             │
   │        ▲  PostToolUse                    runs line-lx report-usage       │
   │                                                                          │
@@ -123,8 +123,8 @@ Every command but `auth-header`, `report-usage`, `notice` and `completion` print
 - **This machine.** For Claude Code, line-lx reads how its settings connect it to the hub (as `doctor` does), then Claude Code's own records: `plugins/known_marketplaces.json` (when it last fetched the marketplace), `plugins/installed_plugins.json` (each plugin's version and scope, when it was installed and last updated) and each plugin's folder in `plugins/cache/<marketplace>/<plugin>/` (its skills, and the hooks in `hooks/hooks.json`). It reads plugin files only inside that cache. A marketplace declared outside the settings files line-lx reads (an MDM profile) counts when Claude Code's records have it from the hub's URL. For Codex and pi, line-lx reads its own stamps and the skill folders it wrote. A stamp has the time of the last write, not of the first.
 - **The hub.** With your sign-in, line-lx asks the hub what it delivered to you (`GET /api/me/installed`): each plugin's line and route, its latest version, the version it delivered and when, each skill's security review, and when Claude Code last fetched the marketplace. It also asks who you are (`GET /api/me`), for the header. The hub's times are yours, on any of your machines. A plugin's last update shows this machine's time, else the hub's.
 - **The line at the top** counts each plugin once per agent: up to date (━, green), behind, not installed and no longer in the hub. Another hub's plugins aren't counted.
-- **Lines.** A plugin's badge has its route number on the color the web app gives its line: 1 engineering blue, 2 product purple, 3 marketing orange, 4 sales yellow, 5 support green, 6 everyone ink. `metro-lx`, Claude Code's bundle, isn't a team's line: it has the interchange ring ◎. A plugin with no line from the hub (another hub's, or one the hub no longer has) has no badge.
-- **States.** `up to date` (green). `behind` (bold): the version here isn't the hub's latest, shown after the arrow. For `metro-lx`, whose versions are hashes, only the one here shows; the hub's is in `--json`. `not installed`: the hub has the plugin for that agent, this machine doesn't. `not in the hub`: it's here from this hub, which no longer has it. `other hub`: a stamp says it came from another hub, and line-lx leaves it alone. These three are grey.
+- **Lines.** A plugin's badge has its route number on the color the web app gives its line: 1 engineering blue, 2 product purple, 3 marketing orange, 4 sales yellow, 5 support green, 6 everyone ink. `line-lx`, Claude Code's bundle, isn't a team's line: it has the interchange ring ◎. A plugin with no line from the hub (another hub's, or one the hub no longer has) has no badge.
+- **States.** `up to date` (green). `behind` (bold): the version here isn't the hub's latest, shown after the arrow. For `line-lx`, whose versions are hashes, only the one here shows; the hub's is in `--json`. `not installed`: the hub has the plugin for that agent, this machine doesn't. `not in the hub`: it's here from this hub, which no longer has it. `other hub`: a stamp says it came from another hub, and line-lx leaves it alone. These three are grey.
 - **Security reviews.** Each skill shows its review in the web app's words, as the hub gives them ("No findings", "No static findings", "Low notes", "To review", "Flagged"…), after a mark for its tone: ✓ ok, · neutral, ! needs attention, ✗ danger. When the review found something at medium or above, the worst severity and its count follow: `· 1 medium`. A review is never cut: one too long for the card goes on at its `·`, on the next line, under the label. A skill name too long for its column moves the reviews of every card to the right. A skill the hub has no review for shows none. A hook shows what it runs.
 - **Without the hub.** Not signed in, a sign-in the hub refuses, a hub that doesn't answer, or one too old to have `GET /api/me/installed` (404): line-lx shows what this machine has, without badges, and says why.
 - Descriptions and hook commands are in `--json`, not in the cards. It writes nothing, installs nothing and runs no agent. Like every command, it refreshes an expired sign-in. It never prints the token. It exits 0, unless the configured hub URL isn't valid.
@@ -149,7 +149,7 @@ Every command but `auth-header`, `report-usage`, `notice` and `completion` print
 | `agents[].marketplace` | Optional, Claude Code only: `{ "name", "fetched", "fetchedAt", "hubFetchedAt" }`. `fetched`: Claude Code has the marketplace in its records. `fetchedAt`: when it last fetched it, from its records. `hubFetchedAt`: when the hub last saw Claude Code fetch it, from any of your machines. |
 | `agents[].plugins[]` | The hub's plugins in the hub's order, the web app's (so by route), then the ones the hub doesn't have (`not-in-hub`, `other-hub`) by name, then the bundle. Without the hub's answer, by name, then the bundle. |
 | `.name` | The plugin's name |
-| `.bundle` | `true` for Claude Code's `metro-lx`, which brings the workspace's other plugins |
+| `.bundle` | `true` for Claude Code's `line-lx` (or `metro-lx`, its name on a hub from before the rename), which brings the workspace's other plugins |
 | `.route` | From the hub: the route number of the plugin's line, 1 to 6, as the web app shows it. `null` for the bundle, a plugin from another hub or no longer in the hub, and with a hub that doesn't give lines. |
 | `.line` | From the hub: the plugin's line, `engineering`, `product`, `marketing`, `sales`, `support` or `everyone`. `null` when `route` is. |
 | `.state` | `up-to-date`, `behind`, `installed` (the hub's latest is unknown), `missing`, `not-in-hub` or `other-hub` |
@@ -170,7 +170,7 @@ Every command but `auth-header`, `report-usage`, `notice` and `completion` print
 
 ```
 
-  ▌▌▌ metro-lx  Your runs · last 7 days                                53 runs
+  ▌▌▌ line-lx  Your runs · last 7 days                                 53 runs
 
   (1)  moqa-kit          ████████████████████████████████████████   35
 
@@ -208,7 +208,7 @@ Claude Code gets the plugins from the hub's marketplace by itself. `line-lx setu
 
 - the hub's marketplace, `metro-<workspace>`, fetched from `<hub>/api/connectors/claude-code/marketplace.json` with auto-update on. Its `headersHelper` is `<path to line-lx> auth-header`, so Claude Code sends your sign-in to the hub.
 - each plugin of the marketplace, `<plugin>@metro-<workspace>`, enabled, so the first Claude Code session brings them all. A plugin you turned off stays off, and line-lx removes the ones gone from the hub.
-- the plugin `metro-lx@metro-<workspace>`, enabled. It depends on every plugin of your workspace, so a plugin published later comes when Claude Code auto-updates. `line-lx sync` installs anything still missing at once.
+- the plugin `line-lx@metro-<workspace>`, enabled (`metro-lx@metro-<workspace>` on a hub from before the rename, which line-lx moves to the new name once the hub serves it). It depends on every plugin of your workspace, so a plugin published later comes when Claude Code auto-updates. `line-lx sync` installs anything still missing at once.
 
 New versions of the installed plugins come from Claude Code's auto-update: `line-lx sync` installs what's missing, it doesn't update.
 
@@ -226,18 +226,19 @@ Admins can connect Claude Code on every machine with [managed settings](https://
       "autoUpdate": true
     }
   },
-  "enabledPlugins": { "metro-lx@metro-<slug>": true }
+  "enabledPlugins": { "line-lx@metro-<slug>": true }
 }
 ```
 
-`<slug>` is your workspace's slug (`line-lx whoami`), and `<hub>` your hub's URL. Use the path where your tooling installs line-lx. Claude Code doesn't install the dependencies of `metro-lx` when it starts, so list each plugin in `enabledPlugins` too (`"<plugin>@metro-<slug>": true`), or have people run `line-lx sync`. `line-lx doctor` and `line-lx list` see a marketplace declared in Claude Code's managed settings files (`/Library/Application Support/ClaudeCode/` on macOS, `/etc/claude-code/` on Linux), not one from an MDM profile or server-managed settings.
+`<slug>` is your workspace's slug (`line-lx whoami`), and `<hub>` your hub's URL. Use the path where your tooling installs line-lx. Claude Code doesn't install the dependencies of `line-lx` when it starts, so list each plugin in `enabledPlugins` too (`"<plugin>@metro-<slug>": true`), or have people run `line-lx sync`. `line-lx doctor` and `line-lx list` see a marketplace declared in Claude Code's managed settings files (`/Library/Application Support/ClaudeCode/` on macOS, `/etc/claude-code/` on Linux), not one from an MDM profile or server-managed settings.
 
 ### Session notices
 
-The hub's `metro-lx` plugin carries a Claude Code hook that runs `line-lx notice --agent claude-code --workspace <slug>` when a session starts or resumes. When something is wrong, Claude Code shows you one line, with the fix. When all is well, it shows nothing.
+The hub's `line-lx` plugin carries a Claude Code hook that runs `line-lx notice --agent claude-code --workspace <slug>` when a session starts or resumes. When something is wrong, Claude Code shows you one line, with the fix. When all is well, it shows nothing.
 
 | What's wrong | The fix it gives |
 |---|---|
+| The hub moved to app.line-lx.com, and this machine is still signed in to, or Claude Code still connected to, its former address. | `line-lx setup` |
 | Your line-lx sign-in is missing, expired, from an earlier line-lx, or refused by the hub. Claude Code then gets no updates. | `line-lx login` |
 | Claude Code takes the workspace's plugins from another hub than the one line-lx is signed in to, or its connection to the hub is broken. | `line-lx doctor` |
 | Your sign-in now acts in another workspace than the plugins Claude Code has. | `line-lx sync`, or switch back in the web app |
@@ -250,7 +251,7 @@ With several problems, it shows the first in this order and says how many more: 
 When a plugin was updated since your last session, it also shows which one and its version, once, and quotes the first line of its changelog as its publisher wrote it:
 
 ```text
-Metro-LX · moqa-kit updated to v1.1.0 · its changelog: "Adds the website-creation skill."
+line-lx · moqa-kit updated to v1.1.0 · its changelog: "Adds the website-creation skill."
 ```
 
 - **What it reads.** Your sign-in, Claude Code's records (`plugins/known_marketplaces.json`, `plugins/installed_plugins.json`, each plugin's `.claude-plugin/plugin.json` in its cache) and your user settings, and `claude --version`, run again only when Claude Code's binary changes. From the hub, what `line-lx status` asks: `GET /api/me/installed`, with your sign-in. Nothing else is sent, and the hub records nothing of it.
@@ -264,7 +265,7 @@ Metro-LX · moqa-kit updated to v1.1.0 · its changelog: "Adds the website-creat
 
 ### Usage reports
 
-When an admin turns on agent reporting for the workspace, the hub's `metro-lx` plugin also carries a reporting hook. It runs `line-lx report-usage --agent claude-code --workspace <slug>` in the background each time Claude runs a skill or an MCP tool of a plugin, and each time you type a skill. While reporting is off, the plugin has no reporting hook and nothing is reported.
+When an admin turns on agent reporting for the workspace, the hub's `line-lx` plugin also carries a reporting hook. It runs `line-lx report-usage --agent claude-code --workspace <slug>` in the background each time Claude runs a skill or an MCP tool of a plugin, and each time you type a skill. While reporting is off, the plugin has no reporting hook and nothing is reported.
 
 A report says only which plugin and version, which skill or MCP tool, the kind of use (`activated`, `mcp_call` or `failed`), who started it (`person` or `agent`) and whether it succeeded:
 
@@ -282,7 +283,7 @@ A report says only which plugin and version, which skill or MCP tool, the kind o
 
 Two environment variables, for CI and managed machines:
 
-- `LINE_LX_HUB`: the hub's URL, `https://host[/path]` (`http` only for localhost). Without it, line-lx uses the hub saved by `--hub`, else the Metro-LX cloud hub.
+- `LINE_LX_HUB`: the hub's URL, `https://host[/path]` (`http` only for localhost). Without it, line-lx uses the hub saved by `--hub`, else the Line-LX cloud hub, `https://app.line-lx.com`. The hub's former address, `https://metro-lx-moqastudio-e1425ede.koyeb.app`, is refused here: set the new one.
 - `LINE_LX_TOKEN`: a token for the hub's API (resource `<hub>/api`) that every command uses instead of the keychain. It needs `LINE_LX_HUB` and goes only to that hub.
 
 ## Where it stores things

@@ -110,13 +110,13 @@ func TestNoticeTellsWhatIsWrongWithTheFix(t *testing.T) {
 	h.answer = noticeAnswer(h.URL, "Sum up.")
 	// tools is behind (1.0.0 for 1.1.0, out since 10 Nov) and extra isn't installed (out since 12 Nov).
 	got := messageOf(t, noticeOf(t, "dev"))
-	if want := "Metro-LX: extra isn't installed yet. Run `line-lx sync`. (1 more problem: run `line-lx doctor`.)"; got != want {
+	if want := "line-lx: extra isn't installed yet. Run `line-lx sync`. (1 more problem: run `line-lx doctor`.)"; got != want {
 		t.Errorf("notice:\n got %q\nwant %q", got, want)
 	}
 	// Turned off in Claude Code's settings, extra isn't the person's problem.
 	turnOff(t, "extra")
 	got = messageOf(t, noticeOf(t, "dev"))
-	if want := "Metro-LX: tools is behind the hub for over a day. Send a message: Claude Code updates within 10 minutes. Then run `/reload-plugins`."; got != want {
+	if want := "line-lx: tools is behind the hub for over a day. Send a message: Claude Code updates within 10 minutes. Then run `/reload-plugins`."; got != want {
 		t.Errorf("notice:\n got %q\nwant %q", got, want)
 	}
 
@@ -125,7 +125,7 @@ func TestNoticeTellsWhatIsWrongWithTheFix(t *testing.T) {
 	h.status = http.StatusUnauthorized
 	h.mu.Unlock()
 	got = messageOf(t, noticeOf(t, "dev"))
-	if !strings.HasPrefix(got, "Metro-LX: Claude Code gets no plugin updates: your line-lx sign-in was refused by the hub. Run `line-lx login`.") {
+	if !strings.HasPrefix(got, "line-lx: Claude Code gets no plugin updates: your line-lx sign-in was refused by the hub. Run `line-lx login`.") {
 		t.Errorf("notice: %q", got)
 	}
 	if strings.Contains(got, statusToken) {
@@ -190,8 +190,8 @@ func TestNoticeTellsUpdatesOnce(t *testing.T) {
 	// notes was 1.1.0 when last told.
 	setTold(t, hub, map[string]string{"notes": "1.1.0", "tools": "1.0.0"})
 	got := messageOf(t, noticeOf(t, "dev"))
-	want := "Metro-LX: tools is behind the hub for over a day. Send a message: Claude Code updates within 10 minutes. Then run `/reload-plugins`.\n" +
-		`Metro-LX · notes updated to v1.2.0 · its changelog: "The 'summary' skill reads backwards too."`
+	want := "line-lx: tools is behind the hub for over a day. Send a message: Claude Code updates within 10 minutes. Then run `/reload-plugins`.\n" +
+		`line-lx · notes updated to v1.2.0 · its changelog: "The 'summary' skill reads backwards too."`
 	if got != want {
 		t.Errorf("notice:\n got %q\nwant %q", got, want)
 	}
@@ -268,7 +268,7 @@ func TestNoticeKeepsToItsBudget(t *testing.T) {
 	if took := time.Since(start); took > time.Second {
 		t.Errorf("the notice took %s", took)
 	}
-	if want := "Metro-LX: Claude Code 2.1.300 is older than 2.1.319, so new plugins won't arrive. Run `claude update`."; got != want {
+	if want := "line-lx: Claude Code 2.1.300 is older than 2.1.319, so new plugins won't arrive. Run `claude update`."; got != want {
 		t.Errorf("notice: %q", got)
 	}
 	// Claude Code's version is remembered for its binary: `claude --version` runs again only when it changes.
@@ -376,7 +376,7 @@ func TestNoticeNeverHoldsARefresh(t *testing.T) {
 	if err := runNotice(claudeTarget, "dev", true, new(bytes.Buffer)); err != nil {
 		t.Fatal(err)
 	}
-	if got := messageOf(t, noticeOf(t, "dev")); !strings.HasPrefix(got, "Metro-LX: Claude Code gets no plugin updates: your line-lx sign-in expired. Run `line-lx login`.") {
+	if got := messageOf(t, noticeOf(t, "dev")); !strings.HasPrefix(got, "line-lx: Claude Code gets no plugin updates: your line-lx sign-in expired. Run `line-lx login`.") {
 		t.Errorf("after a refused refresh: %q", got)
 	}
 	renewed := *expired

@@ -26,7 +26,7 @@ import (
 // line-lx connects Claude Code once. In its user settings, it declares the hub's marketplace, a url source
 // whose headersHelper is `line-lx auth-header`, so Claude Code sends the person's token with each fetch, and
 // turns on its auto-update. It enables each plugin of the marketplace, and the hub's bundle plugin,
-// metro-lx, which depends on every plugin of the workspace: Claude Code installs, updates and removes them
+// line-lx, which depends on every plugin of the workspace: Claude Code installs, updates and removes them
 // by itself, and gets a plugin published later through the bundle (Claude Code 2.1.319 or later).
 //
 // Claude Code fetches a marketplace its settings declare when it starts, and downloads the enabled plugins
@@ -35,8 +35,16 @@ import (
 // Claude Code knows the marketplace. Its dependency install brings one missing plugin per run (2.1.292),
 // so line-lx installs each missing plugin itself.
 
-// bundlePlugin is the hub's plugin that depends on all the others.
-const bundlePlugin = "metro-lx"
+// bundlePlugin is the hub's plugin that depends on all the others. A hub from before the product's rename
+// serves it as formerBundlePlugin, which hubs keep reserved: line-lx takes either, and moves Claude Code
+// from the former to the new one when the hub has it.
+const (
+	bundlePlugin       = "line-lx"
+	formerBundlePlugin = "metro-lx"
+)
+
+// isBundle is true for the bundle plugin, under either of its names.
+func isBundle(name string) bool { return name == bundlePlugin || name == formerBundlePlugin }
 
 // minClaudeVersion is the first Claude Code whose auto-update installs a plugin newly added to the bundle's
 // dependencies (2.1.292 doesn't): an older one never gets a plugin published after setup by itself.
@@ -147,9 +155,11 @@ func claudeMarketplaces() ([]claudeMarketplaceEntry, error) {
 	return list, nil
 }
 
-// ours is true for the hub's marketplace, and for the folder line-lx used to write it to.
+// ours is true for the hub's marketplace, and for the folder line-lx used to write it to. For the cloud hub,
+// also for its marketplace at the hub's former address, which line-lx then moves to the new one.
 func (m claudeMarketplaceEntry) ours(hub, oldDir string) bool {
-	return m.Source == "url" && strings.TrimRight(m.URL, "/") == marketplaceURL(hub) ||
+	url := strings.TrimRight(m.URL, "/")
+	return m.Source == "url" && (url == marketplaceURL(hub) || hub == defaultHub && url == marketplaceURL(formerCloudHub)) ||
 		m.Source == "directory" && m.Path != "" && filepath.Clean(m.Path) == oldDir
 }
 
@@ -238,10 +248,10 @@ func claudeSkipped(err error) bool {
 	return errors.Is(err, errNoMarketplace) || errors.Is(err, errNoBundle) || errors.As(err, &clash)
 }
 
-// hubCatalog is what line-lx needs from the hub's marketplace: its name, and its plugins but the bundle,
-// without the names line-lx refuses (in refused).
+// hubCatalog is what line-lx needs from the hub's marketplace: its name, its bundle plugin's name, and its
+// plugins but the bundle, without the names line-lx refuses (in refused).
 type hubCatalog struct {
-	name             string
+	name, bundle     string
 	plugins, refused []string
 }
 
@@ -263,18 +273,23 @@ func hubMarketplace(api *hubClient) (*hubCatalog, error) {
 		return nil, errors.New("the hub's marketplace has no valid name")
 	}
 	cat := &hubCatalog{name: doc.Name}
-	bundle := false
+	// A hub that serves the former bundle is from before the rename, where a plugin could be named line-lx
+	// like any other: the former name wins.
+	for _, p := range doc.Plugins {
+		if p.Name == formerBundlePlugin || p.Name == bundlePlugin && cat.bundle == "" {
+			cat.bundle = p.Name
+		}
+	}
 	for _, p := range doc.Plugins {
 		switch {
-		case p.Name == bundlePlugin:
-			bundle = true
+		case p.Name == cat.bundle:
 		case !validName(p.Name):
 			cat.refused = append(cat.refused, clean(p.Name))
 		case !slices.Contains(cat.plugins, p.Name):
 			cat.plugins = append(cat.plugins, p.Name)
 		}
 	}
-	if !bundle {
+	if cat.bundle == "" {
 		return nil, errNoBundle
 	}
 	return cat, nil
@@ -471,11 +486,14 @@ func connectSettings(s map[string]json.RawMessage, path string, cat *hubCatalog,
 	// which it doesn't do for the bundle's dependencies. A plugin the person turned off stays off. One the
 	// hub no longer has goes, unless the person turned it off, or the catalog is empty (a hub that lists
 	// nothing isn't a reason to drop everything). The bundle brings the plugins published later, when
-	// Claude Code auto-updates.
-	enabled[bundlePlugin+"@"+cat.name] = json.RawMessage("true")
+	// Claude Code auto-updates. The bundle under its former name goes once the hub serves the new one.
+	enabled[cat.bundle+"@"+cat.name] = json.RawMessage("true")
+	if cat.bundle == bundlePlugin {
+		delete(enabled, formerBundlePlugin+"@"+cat.name)
+	}
 	for id, v := range enabled {
 		plugin, ok := strings.CutSuffix(id, "@"+cat.name)
-		if ok && len(cat.plugins) > 0 && string(v) == "true" && plugin != bundlePlugin && !slices.Contains(cat.plugins, plugin) {
+		if ok && len(cat.plugins) > 0 && string(v) == "true" && plugin != cat.bundle && !slices.Contains(cat.plugins, plugin) {
 			delete(enabled, id)
 		}
 	}
@@ -573,7 +591,7 @@ func claudeConnection(hub string) (name, where, problem string, err error) {
 		problem = fmt.Sprintf("its marketplace runs %s, which isn't an executable file", clean(bin))
 	case !market.AutoUpdate:
 		problem = "its marketplace doesn't auto-update"
-	case string(enabled[bundlePlugin+"@"+name]) != "true":
+	case string(enabled[bundlePlugin+"@"+name]) != "true" && string(enabled[formerBundlePlugin+"@"+name]) != "true":
 		problem = bundlePlugin + "@" + name + " isn't enabled"
 	}
 	return name, where, problem, nil

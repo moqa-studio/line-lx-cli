@@ -172,7 +172,7 @@ func wantConnected(t *testing.T, s map[string]any, hub string) {
 	if !reflect.DeepEqual(markets["metro-dev"], want) {
 		t.Errorf("extraKnownMarketplaces.metro-dev = %v", markets["metro-dev"])
 	}
-	if enabled, _ := s["enabledPlugins"].(map[string]any); enabled["metro-lx@metro-dev"] != true || enabled["basics@metro-dev"] != true {
+	if enabled, _ := s["enabledPlugins"].(map[string]any); enabled["line-lx@metro-dev"] != true || enabled["basics@metro-dev"] != true {
 		t.Errorf("enabledPlugins = %v", enabled)
 	}
 }
@@ -204,7 +204,7 @@ func TestSyncConnectsClaudeCode(t *testing.T) {
 	}
 	wantEnabled := map[string]any{"other@elsewhere": false, "gone@elsewhere": true, "tools@metro-dev": false,
 		"off@metro-dev": false, "x@metro-dev-2": true, "metro-dev@x": true, "metro-lx@other": true,
-		"basics@metro-dev": true, "notes@metro-dev": true, "metro-lx@metro-dev": true}
+		"basics@metro-dev": true, "notes@metro-dev": true, "line-lx@metro-dev": true}
 	if enabled := s["enabledPlugins"]; !reflect.DeepEqual(enabled, wantEnabled) {
 		t.Errorf("enabledPlugins = %v\nwant %v", enabled, wantEnabled)
 	}
@@ -241,7 +241,7 @@ func TestSyncConnectsClaudeCode(t *testing.T) {
 		t.Fatalf("sync: %v\n%s", err, out)
 	}
 	if argv := read(t, filepath.Join(bin, "argv")); !strings.HasSuffix(argv, "plugin list --json\nplugin install -- notes@metro-dev\n--version\n") ||
-		strings.Contains(argv, "basics@") || strings.Contains(argv, "tools@") || strings.Contains(argv, "metro-lx@") {
+		strings.Contains(argv, "basics@") || strings.Contains(argv, "tools@") || strings.Contains(argv, "line-lx@") {
 		t.Errorf("claude wasn't asked to install the missing plugins only; it got:\n%s", argv)
 	}
 	if read(t, settings) != before {
@@ -252,7 +252,7 @@ func TestSyncConnectsClaudeCode(t *testing.T) {
 	}
 
 	// Round 3: everything is installed: nothing to install.
-	setClaude(t, bin, known, `[{"id":"basics@metro-dev"},{"id":"notes@metro-dev"},{"id":"metro-lx@metro-dev"}]`)
+	setClaude(t, bin, known, `[{"id":"basics@metro-dev"},{"id":"notes@metro-dev"},{"id":"line-lx@metro-dev"}]`)
 	captureStdout(t, func() { _, err = syncAll(&hubClient{hub: hub.URL, token: "tok"}) })
 	if argv := read(t, filepath.Join(bin, "argv")); err != nil || strings.Contains(argv, "install") {
 		t.Errorf("sync = %v; claude got:\n%s", err, argv)
@@ -335,7 +335,7 @@ func TestClaudeSettingsKeepPluginsWithAnEmptyCatalog(t *testing.T) {
 			t.Errorf("sync: %v", err)
 		}
 	})
-	if enabled := readSettings(t, settings)["enabledPlugins"]; !reflect.DeepEqual(enabled, map[string]any{"basics@metro-dev": true, "metro-lx@metro-dev": true}) {
+	if enabled := readSettings(t, settings)["enabledPlugins"]; !reflect.DeepEqual(enabled, map[string]any{"basics@metro-dev": true, "line-lx@metro-dev": true}) {
 		t.Errorf("enabledPlugins = %v", enabled)
 	}
 }
@@ -502,11 +502,11 @@ func TestClaudeConnection(t *testing.T) {
 	good := entry(exe+" auth-header", `,"autoUpdate":true`)
 	for _, c := range []struct{ data, name, problem string }{
 		{`{}`, "", ""},
-		{good[:len(good)-1] + `,"enabledPlugins":{"metro-lx@metro-dev":true}}`, "metro-dev", ""},
+		{good[:len(good)-1] + `,"enabledPlugins":{"line-lx@metro-dev":true}}`, "metro-dev", ""},
 		{entry("", `,"autoUpdate":true`), "metro-dev", "its marketplace doesn't sign in with `line-lx auth-header`"},
 		{entry("/nowhere/line-lx auth-header", `,"autoUpdate":true`), "metro-dev", "its marketplace runs /nowhere/line-lx, which isn't an executable file"},
 		{entry(exe+" auth-header", ""), "metro-dev", "its marketplace doesn't auto-update"},
-		{good[:len(good)-1] + `,"enabledPlugins":{"metro-lx@metro-dev":false}}`, "metro-dev", "metro-lx@metro-dev isn't enabled"},
+		{good[:len(good)-1] + `,"enabledPlugins":{"line-lx@metro-dev":false}}`, "metro-dev", "line-lx@metro-dev isn't enabled"},
 	} {
 		writeSettings(t, settings, c.data, 0o644)
 		if name, where, problem, err := claudeConnection(hub.URL); err != nil || name != c.name || problem != c.problem || name != "" && where != settings {
@@ -522,13 +522,13 @@ func TestClaudeConnection(t *testing.T) {
 	managed := filepath.Join(claudeManagedDir, "managed-settings.d", "10-metro.json")
 	writeSettings(t, managed, good, 0o644)
 	writeSettings(t, filepath.Join(claudeManagedDir, "managed-settings.json"), `not json`, 0o644)
-	writeSettings(t, settings, `{"enabledPlugins":{"metro-lx@metro-dev":true}}`, 0o644)
+	writeSettings(t, settings, `{"enabledPlugins":{"line-lx@metro-dev":true}}`, 0o644)
 	if name, where, problem, err := claudeConnection(hub.URL); err != nil || name != "metro-dev" || where != managed || problem != "" {
 		t.Errorf("managed: %q, %q, %q, %v", name, where, problem, err)
 	}
 	// The managed value wins over the person's.
-	writeSettings(t, managed, good[:len(good)-1]+`,"enabledPlugins":{"metro-lx@metro-dev":false}}`, 0o644)
-	if _, _, problem, _ := claudeConnection(hub.URL); problem != "metro-lx@metro-dev isn't enabled" {
+	writeSettings(t, managed, good[:len(good)-1]+`,"enabledPlugins":{"line-lx@metro-dev":false}}`, 0o644)
+	if _, _, problem, _ := claudeConnection(hub.URL); problem != "line-lx@metro-dev isn't enabled" {
 		t.Errorf("managed false: %q", problem)
 	}
 }

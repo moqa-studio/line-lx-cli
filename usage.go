@@ -199,7 +199,7 @@ func claudeWorkspace(hub, slug string) (*installedWorkspace, error) {
 // ours is true for a plugin of the workspace: installed from its marketplace, in Claude Code's cache for
 // that marketplace and plugin. Not the bundle, which has no skills of its own.
 func (w *installedWorkspace) ours(p pluginCopy) bool {
-	if p.market != w.market || p.name == bundlePlugin || !validName(p.name) {
+	if p.market != w.market || isBundle(p.name) || !validName(p.name) {
 		return false
 	}
 	rel, err := filepath.Rel(filepath.Join(w.cache, w.market, p.name), p.dir)
@@ -525,7 +525,7 @@ func runReportUsage(agent, slug string, stdin io.Reader) error {
 	start := time.Now()
 	if f, ok := stdin.(*os.File); ok {
 		if info, err := f.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
-			fmt.Fprintln(os.Stderr, "line-lx report-usage reads a Claude Code hook's input on stdin: the hub's metro-lx plugin runs it.")
+			fmt.Fprintln(os.Stderr, "line-lx report-usage reads a Claude Code hook's input on stdin: the hub's line-lx plugin runs it.")
 			return nil
 		}
 	}

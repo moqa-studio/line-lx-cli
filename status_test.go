@@ -79,7 +79,7 @@ func statusAnswer(hub string) string {
 	}
 	return `{"workspace": {"slug": "dev", "name": "Dev"}, "hub": "` + hub + `", "agents": [
     {"target": "claude-code", "lastFetchedAt": "2026-11-19T08:00:00Z", "plugins": ` + plugins("1.2.0") + `,
-      {"name": "metro-lx", "route": null, "line": null, "latestVersion": "a1b2c3d4e5f6", "deliveredVersion": "13cd9935af1d", "firstDeliveredAt": "2026-11-01T10:00:00Z", "lastDeliveredAt": "2026-11-12T10:00:00Z", "behind": true,
+      {"name": "line-lx", "route": null, "line": null, "latestVersion": "a1b2c3d4e5f6", "deliveredVersion": "13cd9935af1d", "firstDeliveredAt": "2026-11-01T10:00:00Z", "lastDeliveredAt": "2026-11-12T10:00:00Z", "behind": true,
        "skills": [], "hooks": [{"event": "PostToolUse", "command": "line-lx report-usage --agent claude-code --workspace dev"}]}]},
     {"target": "codex", "lastFetchedAt": null, "plugins": ` + plugins("1.1.0") + `]},
     {"target": "pi", "lastFetchedAt": null, "plugins": ` + plugins("1.2.0") + `]},
@@ -117,7 +117,7 @@ func statusMachine(t *testing.T, hub string) string {
 	cache := filepath.Join(claude, "plugins", "cache")
 	notes := filepath.Join(cache, "metro-dev", "notes", "1.2.0")
 	tools := filepath.Join(cache, "metro-dev", "tools", "1.0.0")
-	bundle := filepath.Join(cache, "metro-dev", "metro-lx", "13cd9935af1d")
+	bundle := filepath.Join(cache, "metro-dev", "line-lx", "13cd9935af1d")
 	other := filepath.Join(cache, "elsewhere", "other", "0.1.0")
 	helper, err := helperCommand()
 	if err != nil {
@@ -125,7 +125,7 @@ func statusMachine(t *testing.T, hub string) string {
 	}
 	putFile(t, filepath.Join(claude, "settings.json"), `{
   "extraKnownMarketplaces": {"metro-dev": {"source": {"source": "url", "url": "`+marketplaceURL(hub)+`", "headersHelper": "`+helper+`"}, "autoUpdate": true}},
-  "enabledPlugins": {"metro-lx@metro-dev": true, "notes@metro-dev": true, "tools@metro-dev": true}
+  "enabledPlugins": {"line-lx@metro-dev": true, "notes@metro-dev": true, "tools@metro-dev": true}
 }`)
 	putFile(t, filepath.Join(claude, "plugins", "known_marketplaces.json"), `{
   "metro-dev": {"source": {"source": "url", "url": "`+marketplaceURL(hub)+`", "headersHelper": "`+helper+`"}, "lastUpdated": "2026-11-19T10:00:00.000Z", "autoUpdate": true},
@@ -136,7 +136,7 @@ func statusMachine(t *testing.T, hub string) string {
   "tools@metro-dev": [
     {"scope": "project", "installPath": "`+filepath.Join(cache, "metro-dev", "tools", "0.9.0")+`", "version": "0.9.0", "installedAt": "2026-10-01T10:00:00.000Z", "lastUpdated": "2026-10-01T10:00:00.000Z"},
     {"scope": "user", "installPath": "`+tools+`", "version": "1.0.0", "installedAt": "2026-11-10T10:00:00.000Z", "lastUpdated": "2026-11-10T10:00:00.000Z"}],
-  "metro-lx@metro-dev": [{"scope": "user", "installPath": "`+bundle+`", "version": "13cd9935af1d", "installedAt": "2026-11-01T10:00:00.000Z", "lastUpdated": "2026-11-12T10:00:00.000Z"}],
+  "line-lx@metro-dev": [{"scope": "user", "installPath": "`+bundle+`", "version": "13cd9935af1d", "installedAt": "2026-11-01T10:00:00.000Z", "lastUpdated": "2026-11-12T10:00:00.000Z"}],
   "other@elsewhere": [{"scope": "user", "installPath": "`+other+`", "version": "0.1.0"}]
 }}`)
 	putFile(t, filepath.Join(notes, ".claude-plugin", "plugin.json"), `{"name": "notes", "version": "1.2.0"}`)
@@ -144,8 +144,8 @@ func statusMachine(t *testing.T, hub string) string {
 	putFile(t, filepath.Join(notes, "skills", "summary", "SKILL.md"), "---\nname: summary\ndescription: >\n  Sum up.\n---\nSum up.\n")
 	putFile(t, filepath.Join(tools, ".claude-plugin", "plugin.json"), `{"name": "tools", "version": "1.0.0"}`)
 	putFile(t, filepath.Join(tools, "skills", "lint", "SKILL.md"), "---\nname: lint\n---\nLint.\n")
-	putFile(t, filepath.Join(bundle, ".claude-plugin", "plugin.json"), `{"name": "metro-lx", "dependencies": ["notes", "tools"]}`)
-	putFile(t, filepath.Join(bundle, "hooks", "hooks.json"), `{"description": "Metro-LX usage reporting", "hooks": {
+	putFile(t, filepath.Join(bundle, ".claude-plugin", "plugin.json"), `{"name": "line-lx", "dependencies": ["notes", "tools"]}`)
+	putFile(t, filepath.Join(bundle, "hooks", "hooks.json"), `{"description": "line-lx usage reporting", "hooks": {
   "PostToolUse": [{"matcher": "^Skill$", "hooks": [{"type": "command", "command": "line-lx report-usage --agent claude-code --workspace dev", "async": true}]}],
   "PostToolUseFailure": [{"matcher": "^Skill$", "hooks": [{"type": "command", "command": "line-lx report-usage --agent claude-code --workspace dev", "async": true}]}]
 }}`)
@@ -291,7 +291,7 @@ func TestStatusWithoutHub(t *testing.T) {
 		}
 	}
 
-	check("answer", hubOK, "▌▌▌ metro-lx  Dev")
+	check("answer", hubOK, "▌▌▌ line-lx  Dev")
 	h.status, h.answer = http.StatusNotFound, `{"error": {"code": "not_found", "message": "Not found"}}`
 	check("404", hubUnsupported, "The hub doesn't say what it delivered yet (it needs an update)")
 	h.status, h.answer = http.StatusInternalServerError, `{"error": {"code": "internal_error", "message": "boom"}}`

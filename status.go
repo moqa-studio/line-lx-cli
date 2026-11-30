@@ -84,7 +84,7 @@ type statusMarketplace struct {
 
 type statusPlugin struct {
 	Name             string        `json:"name"`
-	Bundle           bool          `json:"bundle"` // Claude Code's metro-lx: it brings the workspace's other plugins
+	Bundle           bool          `json:"bundle"` // Claude Code's line-lx: it brings the workspace's other plugins
 	Route            *int          `json:"route"`  // from the hub: its line's route number, 1–6, as the web app shows it
 	Line             *string       `json:"line"`   // from the hub: its line, such as sales
 	State            string        `json:"state"`
@@ -569,7 +569,7 @@ func mergePlugins(target, hub string, local map[string]localPlugin, hv hubView) 
 		if listed {
 			latest = h.latest
 		}
-		p := statusPlugin{Name: name, Bundle: target == claudeTarget && name == bundlePlugin,
+		p := statusPlugin{Name: name, Bundle: target == claudeTarget && isBundle(name),
 			Skills: []statusSkill{}, Hooks: []statusHook{}}
 		if line, ok := hv.lines[name]; ok && (!here || l.hub == hub) { // one from another hub isn't on this hub's map
 			route := metroLines[line].route

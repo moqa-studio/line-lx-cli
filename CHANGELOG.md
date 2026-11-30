@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+To be released as 0.4.4.
+
+### Changed
+
+- The cloud hub moved to `https://app.line-lx.com`, and line-lx uses it by default. A machine whose config still names the hub's former address, `https://metro-lx-moqastudio-e1425ede.koyeb.app` (every `login` before saved it), now uses the new one. Its sign-in there can't be used at the new address and is never sent to it: every command says the hub moved and to run `line-lx login`, and `login` forgets the former sign-in. The former address given by hand, in `--hub` or `LINE_LX_HUB`, is refused with the address to use instead.
+- `setup` and `sync` move Claude Code to the new address: the workspace's marketplace at the former address counts as the cloud hub's own, so it is replaced under the same name rather than refused as another marketplace, and its plugins come back from the new address at Claude Code's next start. `auth-header` gives no sign-in to the former address, and says to run `line-lx setup`; so does the session notice, when Claude Code still takes the plugins from there.
+- The product is called line-lx: the header of every command, the session notices (`line-lx: …`, `line-lx · notes updated to v1.2.0`), the help and the README.
+- The hub's bundle plugin is `line-lx` (the `/line-lx` skill). line-lx takes `metro-lx`, its former name, from a hub that still serves it. Once the hub serves `line-lx`, `setup` and `sync` enable it and drop `metro-lx@metro-<workspace>` from Claude Code's settings. `status`, `usage`, `notice` and `report-usage` treat either as the bundle. The marketplace keeps its name, `metro-<workspace>`.
+- A hub that refuses OAuth discovery with a reason (a 410 from a retired address) has its reason shown, not only its status code.
+
 ## [0.4.3] - 2026-11-23
 
 ### Added

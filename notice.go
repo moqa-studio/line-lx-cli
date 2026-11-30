@@ -20,7 +20,7 @@ import (
 
 // --- The session notice: what Claude Code shows the person when a session starts. ---
 //
-// The hub's bundle plugin, metro-lx, runs `line-lx notice --agent claude-code --workspace <slug>` when a Claude
+// The hub's bundle plugin, line-lx, runs `line-lx notice --agent claude-code --workspace <slug>` when a Claude
 // Code session starts or resumes, as a synchronous SessionStart hook. line-lx checks this machine's sign-in,
 // Claude Code's version and the workspace's plugins Claude Code installed, against what the hub delivers
 // (GET /api/me/installed, the read `line-lx status` makes), and prints one JSON object, {"systemMessage": "…"},
@@ -200,6 +200,9 @@ func claudeLag(f noticeFacts) (missing, behind []string) {
 func signInNotice(err error) notice {
 	what := "was refused by the hub"
 	var none errNotSignedIn
+	if errors.As(err, &none) && none == errMovedSignIn {
+		return notice{"Claude Code gets no plugin updates: the hub moved to " + hostOf(defaultHub) + ".", "Run `line-lx setup`."}
+	}
 	if errors.As(err, &none) {
 		what = map[string]string{
 			"not signed in":           "is missing",
@@ -221,7 +224,10 @@ func noticeProblems(f noticeFacts) []notice {
 	if f.signIn != nil {
 		out = append(out, signInNotice(f.signIn))
 	}
-	if f.elsewhere != "" {
+	switch {
+	case f.elsewhere == hostOf(formerCloudHub) && f.hub == defaultHub:
+		out = append(out, notice{"Claude Code still takes your workspace's plugins from the hub's former address, so they don't update: the hub moved to " + hostOf(defaultHub) + ".", "Run `line-lx setup`."})
+	case f.elsewhere != "":
 		out = append(out, notice{fmt.Sprintf("Claude Code takes your workspace's plugins from %s, but line-lx is signed in to %s, so they don't update.", f.elsewhere, hostOf(f.hub)), "Run `line-lx doctor`."})
 	}
 	if f.local.problem != "" {
@@ -253,11 +259,11 @@ func noticeProblems(f noticeFacts) []notice {
 	return out
 }
 
-// updateLine says one plugin's new version, and quotes its changelog as its publisher's words, never as Metro-LX's.
+// updateLine says one plugin's new version, and quotes its changelog as its publisher's words, never as line-lx's.
 func updateLine(name, version string, added bool, changelog string) string {
-	line := "Metro-LX · " + name + " updated to v" + version
+	line := "line-lx · " + name + " updated to v" + version
 	if added {
-		line = "Metro-LX · " + name + " v" + version + " added"
+		line = "line-lx · " + name + " v" + version + " added"
 	}
 	if changelog != "" {
 		line += ` · its changelog: "` + strings.ReplaceAll(changelog, `"`, "'") + `"`
@@ -273,7 +279,7 @@ func noticeUpdates(told map[string]string, f noticeFacts) (lines []string, now m
 	now = map[string]string{}
 	here := map[string]string{}
 	for _, name := range sortedKeys(f.local.plugins) {
-		if name != bundlePlugin && f.local.plugins[name].version != "" && len(here) < maxNoticePlugins {
+		if !isBundle(name) && f.local.plugins[name].version != "" && len(here) < maxNoticePlugins {
 			here[name] = f.local.plugins[name].version
 		}
 	}
@@ -301,7 +307,7 @@ func noticeUpdates(told map[string]string, f noticeFacts) (lines []string, now m
 	}
 	for i, name := range updated {
 		if i == maxNoticeUpdates && len(updated) > maxNoticeUpdates+1 {
-			lines = append(lines, fmt.Sprintf("Metro-LX · %d more plugins updated: run `line-lx status`.", len(updated)-i))
+			lines = append(lines, fmt.Sprintf("line-lx · %d more plugins updated: run `line-lx status`.", len(updated)-i))
 			break
 		}
 		_, had := told[name]
@@ -314,7 +320,7 @@ func noticeUpdates(told map[string]string, f noticeFacts) (lines []string, now m
 func noticeMessage(problems []notice, updates []string) string {
 	var lines []string
 	if len(problems) > 0 {
-		line := "Metro-LX: " + problems[0].text + " " + problems[0].fix
+		line := "line-lx: " + problems[0].text + " " + problems[0].fix
 		if more := len(problems) - 1; more > 0 {
 			line += fmt.Sprintf(" (%s: run `line-lx doctor`.)", plural(more, "more problem"))
 		}
@@ -428,7 +434,7 @@ func factsOf(hv hubView) *hubFacts {
 	f := &hubFacts{actsIn: hv.workspace.Slug, plugins: map[string]latestRecord{}}
 	for _, name := range sortedKeys(hv.agents[claudeTarget].plugins) {
 		p := hv.agents[claudeTarget].plugins[name]
-		if name == bundlePlugin || p.latest == nil || len(f.plugins) >= maxNoticePlugins {
+		if isBundle(name) || p.latest == nil || len(f.plugins) >= maxNoticePlugins {
 			continue
 		}
 		f.plugins[name] = latestRecord{Version: *p.latest, Published: p.published, Changelog: p.changelog, Order: hv.order[name]}
@@ -715,6 +721,12 @@ func runNotice(agent, slug string, refresh bool, stdout io.Writer) error {
 	}
 	start := time.Now()
 	hub, err := currentHub()
+	if errors.Is(err, errHubMovedEnv) {
+		message := noticeMessage([]notice{{"Claude Code gets no plugin updates: LINE_LX_HUB names the hub's former address.", "Set it to " + defaultHub + "."}}, nil)
+		data, _ := json.Marshal(map[string]string{"systemMessage": message})
+		_, _ = stdout.Write(append(data, '\n'))
+		return nil
+	}
 	if err != nil {
 		return nil
 	}

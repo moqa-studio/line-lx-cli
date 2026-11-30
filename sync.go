@@ -435,7 +435,7 @@ func runList() error {
 			}
 			installed := map[string]installedPlugin{}
 			for name, v := range versions {
-				if name != bundlePlugin {
+				if !isBundle(name) {
 					installed[name] = installedPlugin{version: v, hub: hub}
 				}
 			}

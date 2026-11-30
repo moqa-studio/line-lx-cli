@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -22,14 +23,28 @@ import (
 	"github.com/zalando/go-keyring"
 )
 
-// The cloud hub. Not the landing's domain: that site answers every path with its HTML page.
-const defaultHub = "https://metro-lx-moqastudio-e1425ede.koyeb.app"
+// The cloud hub. Not the landing's domain, line-lx.com: it only sends the hub's paths here.
+const defaultHub = "https://app.line-lx.com"
+
+// formerCloudHub is the cloud hub's address before line-lx 0.4.4. It no longer serves the API, and its
+// sign-ins can't be used at the new address, whose tokens name another issuer and audience. Kept only to move
+// a machine that still names it.
+const formerCloudHub = "https://metro-lx-moqastudio-e1425ede.koyeb.app"
+
+// errHubMoved: a hub URL is the cloud hub's former address. errHubMovedEnv: LINE_LX_HUB is.
+var (
+	errHubMoved    = fmt.Errorf("The hub moved to %s: use that address, or leave --hub out.", defaultHub)
+	errHubMovedEnv = fmt.Errorf("The hub moved to %s. Set LINE_LX_HUB=%s.", defaultHub, defaultHub)
+)
+
+// errMovedSignIn: this machine was signed in to the cloud hub's former address, and not yet to the new one.
+var errMovedSignIn = errNotSignedIn{fmt.Sprintf("The hub moved to %s. Run `line-lx login` to sign in there.", defaultHub), "the hub moved"}
 
 // The keychain holds one entry per hub (account = hub URL), so a cloud and a self-hosted hub coexist.
 const keychainService = "line-lx"
 
 // errNotSignedIn: the keychain has no usable sign-in for the hub, so `line-lx login` is the fix. why says what's
-// wrong with it in a few words, for doctor's row.
+// wrong with it in a few words, for doctor's row and notice.
 type errNotSignedIn struct{ msg, why string }
 
 func (e errNotSignedIn) Error() string { return e.msg }
@@ -56,12 +71,17 @@ func configPath() (string, error) {
 
 // checkHub accepts https URLs, and http only on this machine, with an optional path prefix.
 // It returns the URL without a trailing slash: the form used as the keychain account and in stamps.
+// The cloud hub's former address is refused with errHubMoved.
 func checkHub(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || !allowedScheme(u) {
 		return "", fmt.Errorf("%q isn't a valid hub URL: use https://host[/path], or http only for localhost.", clean(raw))
 	}
-	return strings.TrimRight(u.Scheme+"://"+strings.ToLower(u.Host)+u.EscapedPath(), "/"), nil
+	hub := strings.TrimRight(u.Scheme+"://"+strings.ToLower(u.Host)+u.EscapedPath(), "/")
+	if hub == formerCloudHub {
+		return "", errHubMoved
+	}
+	return hub, nil
 }
 
 func allowedScheme(u *url.URL) bool {
@@ -70,17 +90,44 @@ func allowedScheme(u *url.URL) bool {
 }
 
 // currentHub picks the hub: LINE_LX_HUB, else the one saved by `line-lx login --hub`, else the cloud hub.
+// The cloud hub's former address, saved by every login before 0.4.4, is the cloud hub: its sign-in can't be
+// used there, so loadCreds says to sign in again. Set by hand in LINE_LX_HUB, it is refused: change it.
 func currentHub() (string, error) {
 	if env := os.Getenv("LINE_LX_HUB"); env != "" {
-		return checkHub(env)
-	}
-	if path, err := configPath(); err == nil {
-		var cfg struct{ Hub string }
-		if data, err := os.ReadFile(path); err == nil && json.Unmarshal(data, &cfg) == nil && cfg.Hub != "" {
-			return checkHub(cfg.Hub)
+		hub, err := checkHub(env)
+		if errors.Is(err, errHubMoved) {
+			return "", errHubMovedEnv
 		}
+		return hub, err
+	}
+	if saved := savedHub(); saved != "" {
+		hub, err := checkHub(saved)
+		if errors.Is(err, errHubMoved) {
+			return defaultHub, nil
+		}
+		return hub, err
 	}
 	return defaultHub, nil
+}
+
+// savedHub is the hub in line-lx's config, as written there; "" without one.
+func savedHub() string {
+	path, err := configPath()
+	if err != nil {
+		return ""
+	}
+	var cfg struct{ Hub string }
+	if data, err := os.ReadFile(path); err == nil && json.Unmarshal(data, &cfg) == nil {
+		return cfg.Hub
+	}
+	return ""
+}
+
+// hubMovedHere is true when hub is the cloud hub, and this machine's config still names its former address:
+// the person signed in there, never at the new one.
+func hubMovedHere(hub string) bool {
+	_, err := checkHub(savedHub())
+	return hub == defaultHub && errors.Is(err, errHubMoved)
 }
 
 func saveHub(hub string) error {
@@ -99,6 +146,9 @@ func saveHub(hub string) error {
 
 func loadCreds(hub string) (*creds, error) {
 	raw, err := credGet(hub)
+	if errors.Is(err, keyring.ErrNotFound) && hubMovedHere(hub) {
+		return nil, errMovedSignIn
+	}
 	if errors.Is(err, keyring.ErrNotFound) {
 		return nil, errNotSignedIn{fmt.Sprintf("Not signed in to %s. Run `line-lx login`.", hub), "not signed in"}
 	}
@@ -233,6 +283,9 @@ func runAuthHeader() error {
 		return errors.New("line-lx auth-header is only for Claude Code, which runs it to sign in to the hub's marketplace.")
 	}
 	for _, raw := range []string{market, archive} {
+		if raw != "" && hub == defaultHub && onHub(raw, formerCloudHub) {
+			return fmt.Errorf("Claude Code asks for the hub's former address. The hub moved to %s: run `line-lx setup`.", defaultHub)
+		}
 		if raw != "" && !onHub(raw, hub) {
 			return fmt.Errorf("%s isn't on %s, so line-lx won't give it your sign-in.", clean(raw), hub)
 		}
@@ -302,6 +355,13 @@ func getJSON(u string, out any) error {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
+		// The hub's own words when it gives some, as for the API (a hub that moved says where).
+		var e struct {
+			Error struct{ Message string } `json:"error"`
+		}
+		if json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&e) == nil && strings.TrimSpace(e.Error.Message) != "" {
+			return fmt.Errorf("%s answered %d: %s", u, res.StatusCode, bounded(clean(e.Error.Message), 300))
+		}
 		return fmt.Errorf("%s answered %d.", u, res.StatusCode)
 	}
 	if err := json.NewDecoder(limited(res.Body)).Decode(out); err != nil {
@@ -493,6 +553,11 @@ func login(hub string) (*me, error) {
 		return nil, err
 	}
 	revoke(oauth, previous)
+	if hub == defaultHub {
+		// The sign-in to the cloud hub's former address, if this machine still has one: no hub takes it any
+		// more, and the former address revokes nothing. Best effort.
+		_ = credDelete(formerCloudHub)
+	}
 
 	// Use the fresh token, not LINE_LX_TOKEN, to confirm who just signed in.
 	api := &hubClient{hub: hub, token: c.AccessToken}
@@ -564,6 +629,9 @@ func runLogout() error {
 	fmt.Println()
 	// Forget the sign-in first, so being offline never keeps it; then revoke what's in memory.
 	c, _ := loadCreds(hub)
+	if hub == defaultHub {
+		_ = credDelete(formerCloudHub) // the cloud hub's former address: nothing to revoke there
+	}
 	err = credDelete(hub)
 	if errors.Is(err, keyring.ErrNotFound) {
 		fmt.Println(new(row).at(2, p.mark(checkNone)).at(5, plain("Not signed in to "+hostOf(hub)+".")).String())
