@@ -98,10 +98,12 @@ type release struct {
 }
 
 // apiError is the hub's answer to a failed request: its status, its error code (such as conflict), and its message.
+// retryAfter is its Retry-After, in seconds, when it gave one.
 type apiError struct {
-	status  int
-	code    string
-	message string
+	status     int
+	code       string
+	message    string
+	retryAfter int
 }
 
 func (e *apiError) Error() string {
@@ -205,7 +207,8 @@ func (c *hubClient) send(method, target string, data []byte) (*http.Response, er
 		if e.Error.Code == "validation_error" {
 			e.Error.Message += issues(e.Error.Details)
 		}
-		return nil, &apiError{res.StatusCode, bounded(e.Error.Code, 64), e.Error.Message}
+		retry, _ := strconv.Atoi(res.Header.Get("Retry-After"))
+		return nil, &apiError{res.StatusCode, bounded(e.Error.Code, 64), e.Error.Message, max(0, retry)}
 	}
 	return res, nil
 }

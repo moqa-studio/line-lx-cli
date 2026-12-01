@@ -46,6 +46,7 @@ const (
 	pluginMissing   = "missing"    // the hub has it for this agent, this machine doesn't
 	pluginNotInHub  = "not-in-hub" // here from this hub, which no longer has it
 	pluginOtherHub  = "other-hub"  // here from another hub: line-lx leaves it alone
+	pluginModified  = "modified"   // line-lx's own skill in Codex or pi, changed here: sync puts it back
 )
 
 // statusReport is `line-lx status --json`. README.md documents it.
@@ -703,6 +704,13 @@ func buildStatus(hub string, hv hubView) statusReport {
 				a.Connected = a.Connected || p.hub == hub
 			}
 			a.Plugins = mergePlugins(t.name, hub, local, hv)
+			if agentSkillState(t, hub) == skillModified {
+				for i := range a.Plugins {
+					if a.Plugins[i].Bundle {
+						a.Plugins[i].State, a.Plugins[i].Behind = pluginModified, true
+					}
+				}
+			}
 		}
 		r.Agents = append(r.Agents, a)
 	}
@@ -773,6 +781,8 @@ func stateSeg(p statusPlugin, c painter) seg {
 		return seg{"not in the hub", c.dim}
 	case pluginOtherHub:
 		return seg{"other hub", c.dim}
+	case pluginModified:
+		return seg{"changed here", c.bold}
 	}
 	return seg{"installed", c.dim}
 }
@@ -871,7 +881,7 @@ func countPlugins(r statusReport) tally {
 			switch p.State {
 			case pluginUpToDate:
 				t.upToDate++
-			case pluginBehind:
+			case pluginBehind, pluginModified:
 				t.behind++
 			case pluginMissing:
 				t.missing++
@@ -1041,7 +1051,7 @@ func agentCard(a statusAgent, l statusLayout, now time.Time, c painter) card {
 		switch p.State {
 		case pluginMissing:
 			missing++
-		case pluginBehind:
+		case pluginBehind, pluginModified:
 			behind++
 		case pluginNotInHub:
 			gone++

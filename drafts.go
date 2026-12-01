@@ -291,6 +291,7 @@ type draftOut struct {
 	ProposedAt  *time.Time    `json:"proposedAt"`
 	Decision    *decisionOut  `json:"decision"`
 	Review      *statusReview `json:"review"`
+	Findings    []findingOut  `json:"findings"` // what the review found, when the hub gives it to the author: else null
 	URL         string        `json:"url"`
 }
 
@@ -304,10 +305,11 @@ type decisionOut struct {
 func draftJSON(hub string, d apiDraft) draftOut {
 	out := draftOut{ID: d.ID, Name: d.Name, Description: bounded(d.Description, maxDescription), Status: bounded(d.Status, 20),
 		Plugin: checkedRef(d.Plugin), Replaces: checkedRef(d.Replaces), CreatedAt: parseTime(&d.CreatedAt), ProposedAt: parseTime(d.ProposedAt),
-		Review: draftReview(d.Review), URL: hubLink(hub, d.URL, webApp(hub, "/drafts/"+url.PathEscape(d.ID)))}
+		URL: hubLink(hub, d.URL, webApp(hub, "/drafts/"+url.PathEscape(d.ID)))}
 	if out.Status == "" {
 		out.Status = "draft"
 	}
+	out.Review, out.Findings = draftReview(d.Review)
 	if d.Decision != nil {
 		out.Decision = &decisionOut{At: parseTime(&d.Decision.At), Reason: boundedPtr(d.Decision.Reason, 1000)}
 		if d.Decision.By != nil && d.Decision.By.Name != nil {
@@ -333,20 +335,41 @@ func hubLink(hub, link, fallback string) string {
 	return fallback
 }
 
-// draftReview reads a draft's review: the web app's badge (label, tone, counts), as status's skills have it, or the
-// review itself (status, verdict, counts…), which line-lx then words as the web app does. Anything else is no review.
-func draftReview(raw json.RawMessage) *statusReview {
+// checksOffText is what a review says on a hub that runs no scanner, in the web app's words.
+const checksOffText = "Safety checks are off on this hub"
+
+// draftReview reads a draft's review, the hub's MOQA-778 shape: the review itself (status, verdict, counts…, and the
+// findings when the hub gives them to the author), which line-lx words as the web app does; {status: "off"} on a hub
+// with no scanner; or the web app's badge (label, tone, counts), as status's skills have it. Anything else is no
+// review. Findings are nil when the hub didn't give them.
+func draftReview(raw json.RawMessage) (*statusReview, []findingOut) {
 	if len(raw) == 0 || string(raw) == "null" {
-		return nil
+		return nil, nil
 	}
-	if r := checkedReview(raw); r != nil {
-		return r
+	var shape struct {
+		Status   string        `json:"status"`
+		Label    *string       `json:"label"`
+		Findings *[]apiFinding `json:"findings"`
+	}
+	if json.Unmarshal(raw, &shape) != nil {
+		return nil, nil
+	}
+	var findings []findingOut
+	if shape.Findings != nil {
+		findings = findingsOf(*shape.Findings)
 	}
 	var r apiReview
-	if json.Unmarshal(raw, &r) != nil || !slices.Contains([]string{"pending", "done", "failed"}, r.Status) {
-		return nil
+	switch {
+	case shape.Status == "off":
+		return &statusReview{Status: "off", Label: checksOffText, Tone: "neutral"}, nil
+	case shape.Label != nil:
+		if b := checkedReview(raw); b != nil {
+			return b, findings
+		}
+	case json.Unmarshal(raw, &r) == nil && slices.Contains([]string{"pending", "done", "failed"}, r.Status):
+		return reviewBadge(&r), findings
 	}
-	return reviewBadge(&r)
+	return nil, nil
 }
 
 // listDrafts asks for the person's drafts, newest first as the hub gives them.
@@ -372,7 +395,7 @@ func findDraft(api *hubClient, name string) (apiDraft, error) {
 			return d, nil
 		}
 	}
-	return apiDraft{}, &cliError{code: "not_found", message: "You have no draft named " + name + ".", fix: "Run `line-lx proposals --json` for your drafts' names.", exit: exitFailed}
+	return apiDraft{}, &cliError{code: "not_found", message: "You have no draft named " + name + ".", fix: "Run `line-lx proposals` for your drafts' names.", exit: exitFailed}
 }
 
 func draftPath(id string) string { return "/api/me/skill-drafts/" + url.PathEscape(id) }
@@ -429,19 +452,53 @@ func runDraftSave(dir string) error {
 	out := draftJSON(api.hub, d)
 	warnings, shell := checkedWarnings(d.DescriptionWarnings), checkedShell(d.ShellAccess)
 	abs, _ := filepath.Abs(dir)
+	ws := actingIn(api)
 	if jsonOut {
-		return printJSON(doc(api.hub, object{{"action", action}, {"draft", map[string]string{"id": out.ID, "name": in.Name, "url": out.URL}}, {"folder", abs}, {"files", len(in.Files)}, {"bytes", read.bytes}, {"skipped", nonNil(read.skipped)}, {"descriptionWarnings", warnings}, {"shellAccess", shell}}))
+		return printJSON(doc(api.hub, object{{"workspace", ws}, {"action", action}, {"draft", map[string]string{"id": out.ID, "name": in.Name, "url": out.URL}}, {"folder", abs}, {"files", len(in.Files)}, {"bytes", read.bytes}, {"skipped", nonNil(read.skipped)}, {"descriptionWarnings", warnings}, {"shellAccess", shell}}))
 	}
 	c := colorDepth(os.Stdout)
-	writeHeader(os.Stdout, c, []seg{plain("draft save")}, []seg{{in.Name, c.dim}})
+	writeHeader(os.Stdout, c, titled("draft save", ws.name()), []seg{{in.Name, c.dim}})
 	fmt.Println()
 	printLines(readRows(c, dir, in, read))
-	printLines(checkRow(c, checkOK, "Saved", plain(in.Name), seg{" · your private draft, " + action, c.dim}))
+	printLines(checkRow(c, checkOK, "Saved", plain(in.Name), seg{" · your private draft" + ws.in() + ", " + action, c.dim}))
 	printLines(warningRows(c, warnings, shell))
 	fmt.Println()
 	printLines(paragraph(2, plain("Only you see it. Run `line-lx propose "+in.Name+" --plugin <name>` to ask a plugin's maintainers to add it.")))
 	printLines(paragraph(2, seg{out.URL, c.dim}))
 	return nil
+}
+
+// workspaceRef is the workspace a token acts in: the person's active one, which they switch in the web app. Saving
+// and proposing name it, so the agent and the person see where it went. Empty when the hub didn't say.
+type workspaceRef struct {
+	Slug string `json:"slug"`
+	Name string `json:"name"`
+}
+
+func actingIn(api *hubClient) *workspaceRef {
+	slug, name := workspaceName(api)
+	if slug == "" && name == "" {
+		return nil
+	}
+	return &workspaceRef{slug, name}
+}
+
+func (w *workspaceRef) name() string {
+	switch {
+	case w == nil:
+		return ""
+	case w.Name != "":
+		return w.Name
+	}
+	return w.Slug
+}
+
+// in is " in <workspace>", or "" when unknown.
+func (w *workspaceRef) in() string {
+	if w.name() == "" {
+		return ""
+	}
+	return " in " + w.name()
 }
 
 func nonNil(s []string) []string {
@@ -520,7 +577,7 @@ func runPropose(arg, pluginName, replaces string) error {
 		i := slices.IndexFunc(skills, func(s apiSkill) bool { return s.Name == replaces })
 		if i < 0 {
 			return &cliError{code: "not_found", message: pluginName + " has no skill named " + replaces + ".",
-				fix: "Run `line-lx plugin show " + pluginName + " --json` for its skills, or leave --replaces out to propose a new skill.", exit: exitFailed}
+				fix: "Run `line-lx plugin show " + pluginName + "` for its skills, or leave --replaces out to propose a new skill.", exit: exitFailed}
 		}
 		skillID = skills[i].ID
 		if replaces != name {
@@ -563,15 +620,25 @@ func runPropose(arg, pluginName, replaces string) error {
 		out.Replaces = &draftRef{ID: skillID, Name: replaces}
 	}
 	link := hubLink(api.hub, proposed.ReviewURL, out.URL)
+	// The hub's warnings on the text as proposed, else the draft's as saved.
+	warnings, shell := d.DescriptionWarnings, d.ShellAccess
+	if proposed.DescriptionWarnings != nil {
+		warnings = proposed.DescriptionWarnings
+	}
+	if proposed.ShellAccess != nil {
+		shell = proposed.ShellAccess
+	}
+	ws := actingIn(api)
 	if jsonOut {
 		var s any
 		if saved != "" {
 			s = saved
 		}
-		return printJSON(doc(api.hub, object{{"saved", s}, {"draft", out}, {"reviewUrl", link}}))
+		return printJSON(doc(api.hub, object{{"workspace", ws}, {"saved", s}, {"draft", out}, {"reviewUrl", link},
+			{"descriptionWarnings", checkedWarnings(warnings)}, {"shellAccess", checkedShell(shell)}}))
 	}
 	c := colorDepth(os.Stdout)
-	writeHeader(os.Stdout, c, []seg{plain("propose")}, []seg{{name, c.dim}})
+	writeHeader(os.Stdout, c, titled("propose", ws.name()), []seg{{name, c.dim}})
 	fmt.Println()
 	if folder {
 		printLines(checkRow(c, checkOK, "Draft", plain(name), seg{" · saved from " + tilde(arg) + ", " + saved, c.dim}))
@@ -585,8 +652,9 @@ func runPropose(arg, pluginName, replaces string) error {
 	if out.Replaces != nil {
 		as = ", as a new version of " + out.Replaces.Name
 	}
-	printLines(checkRow(c, checkOK, "Proposed", plain("to"), seg{" " + out.Plugin.Name, c.bold}, plain(as)))
+	printLines(checkRow(c, checkOK, "Proposed", plain("to"), seg{" " + out.Plugin.Name, c.bold}, plain(as+ws.in())))
 	printLines(reviewRow(c, out.Review))
+	printLines(warningRows(c, checkedWarnings(warnings), checkedShell(shell)))
 	fmt.Println()
 	printLines(paragraph(2, seg{"Only a person accepts it.", c.bold}, plain(" Give them this link:")))
 	printLines(paragraph(2, plain(link)))
@@ -609,7 +677,10 @@ func reviewRow(c painter, r *statusReview) []string {
 
 // --- proposals, draft list ---
 
-func runProposals() error {
+// acceptedKept is how long `proposals` keeps showing an accepted draft; --all shows them all.
+const acceptedKept = 30 * 24 * time.Hour
+
+func runProposals(all bool) error {
 	api, err := newHubClient()
 	if err != nil {
 		return err
@@ -619,14 +690,29 @@ func runProposals() error {
 		return err
 	}
 	out := []draftOut{}
+	hidden := 0
+	now := time.Now()
 	for _, d := range drafts {
-		out = append(out, draftJSON(api.hub, d))
+		o := draftJSON(api.hub, d)
+		if !all && o.Status == "accepted" && now.Sub(*firstOf(decidedAt(o), o.ProposedAt, o.CreatedAt, &now)) > acceptedKept {
+			hidden++
+			continue
+		}
+		out = append(out, o)
 	}
 	if jsonOut {
-		return printJSON(doc(api.hub, object{{"drafts", out}}))
+		return printJSON(doc(api.hub, object{{"drafts", out}, {"hidden", hidden}}))
 	}
-	renderProposals(os.Stdout, out, time.Now(), colorDepth(os.Stdout))
+	renderProposals(os.Stdout, out, hidden, now, colorDepth(os.Stdout))
 	return nil
+}
+
+// decidedAt is when a person decided on a draft, or nil.
+func decidedAt(d draftOut) *time.Time {
+	if d.Decision == nil {
+		return nil
+	}
+	return d.Decision.At
 }
 
 // statusSeg is a draft's status for people: accepted in green, proposed in bold, a private draft dim.
@@ -642,13 +728,17 @@ func statusSeg(status string, c painter) seg {
 	return plain(status)
 }
 
-func renderProposals(w io.Writer, drafts []draftOut, now time.Time, c painter) {
+func renderProposals(w io.Writer, drafts []draftOut, hidden int, now time.Time, c painter) {
 	writeHeader(w, c, []seg{plain("Your drafts and proposals")}, counted(c, len(drafts), "draft"))
 	fmt.Fprintln(w)
 	lines := func(l []string) {
 		for _, s := range l {
 			fmt.Fprintln(w, s)
 		}
+	}
+	if len(drafts) == 0 && hidden > 0 {
+		lines(paragraph(2, plain(fmt.Sprintf("Nothing in the last 30 days: %s accepted before. `line-lx proposals --all` shows them.", plural(hidden, "draft")))))
+		return
 	}
 	if len(drafts) == 0 {
 		lines(paragraph(2, plain("No drafts yet.")))
@@ -681,6 +771,9 @@ func renderProposals(w io.Writer, drafts []draftOut, now time.Time, c painter) {
 		lines(decisionRows(c, d, whereCol, now))
 	}
 	fmt.Fprintln(w)
+	if hidden > 0 {
+		lines(paragraph(2, seg{fmt.Sprintf("%s accepted over 30 days ago: `line-lx proposals --all` shows them.", plural(hidden, "draft")), c.dim}))
+	}
 	lines(paragraph(2, seg{"Run `line-lx draft show <name>` for a draft's text, and `line-lx withdraw <name>` to take a proposal back.", c.dim}))
 }
 
@@ -770,6 +863,7 @@ func runDraftShow(name string) error {
 	}
 	if mark, parts := reviewSegs(out.Review, c); len(parts) > 0 {
 		fmt.Println(factRow(c, "review", append([]seg{mark, plain(" ")}, parts...)...).String())
+		printLines(findingRows(c, out.Findings, 20))
 	}
 	printLines(fileRows(c, fileList))
 	fmt.Println(factRow(c, "web app", seg{hostOf(out.URL), c.dim}).String())

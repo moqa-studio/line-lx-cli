@@ -151,7 +151,7 @@ func findPlugin(api *hubClient, name string) (hubPlugin, error) {
 		}
 	}
 	return hubPlugin{}, &cliError{code: "not_found", message: "Your workspace has no plugin named " + name + ".",
-		fix: "Run `line-lx plugins --json` for the plugins' names.", exit: exitFailed}
+		fix: "Run `line-lx plugins` for the plugins' names.", exit: exitFailed}
 }
 
 // badName refuses a name the hub would refuse, before asking it.

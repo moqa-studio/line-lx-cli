@@ -55,6 +55,14 @@ func group(use, short string, subs ...*cobra.Command) *cobra.Command {
 	return g
 }
 
+// proposalsCmd is `proposals`, or `draft list`: the same list, accepted drafts of the last 30 days unless --all.
+func proposalsCmd(use, short string) *cobra.Command {
+	var all bool
+	cmd := withJSON(&cobra.Command{Use: use, Short: short, Args: noArgs, RunE: func(*cobra.Command, []string) error { return runProposals(all) }})
+	cmd.Flags().BoolVar(&all, "all", false, "also the drafts accepted over 30 days ago")
+	return cmd
+}
+
 // withJSON gives a command its --json flag.
 func withJSON(cmd *cobra.Command) *cobra.Command {
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "print one JSON document, in the format `line-lx guide` documents")
@@ -206,14 +214,14 @@ func main() {
 		group("draft", "Save, list, show or delete your private skill drafts",
 			withJSON(&cobra.Command{Use: "save <folder>", Short: "Save a skill folder as your private draft: created, or updated by name", Args: exactArgs("<folder>"),
 				RunE: func(_ *cobra.Command, args []string) error { return runDraftSave(args[0]) }}),
-			simple("list", "List your drafts and proposals", runProposals),
+			proposalsCmd("list", "List your drafts and proposals"),
 			withJSON(&cobra.Command{Use: "show <name>", Short: "Show a draft: where it stands, its SKILL.md and its files", Args: exactArgs("<name>"),
 				RunE: func(_ *cobra.Command, args []string) error { return runDraftShow(args[0]) }}),
 			withJSON(&cobra.Command{Use: "delete <name>", Short: "Delete one of your drafts", Args: exactArgs("<name>"),
 				RunE: func(_ *cobra.Command, args []string) error { return runDraftDelete(args[0]) }}),
 		),
 		propose,
-		simple("proposals", "List your drafts and proposals, with their status, decision and review", runProposals),
+		proposalsCmd("proposals", "List your drafts and proposals, with their status, decision and review"),
 		withJSON(&cobra.Command{Use: "withdraw <name>", Short: "Take a proposal back: it becomes a private draft again", Args: exactArgs("<name>"),
 			RunE: func(_ *cobra.Command, args []string) error { return runWithdraw(args[0]) }}),
 	)

@@ -61,22 +61,24 @@ Every command takes `--json`, except `guide`, `login`, `logout` and `setup`. Eve
    "fix": "Run `line-lx sync`."}]}
 ```
 
-A check's `status` is `ok`, `failed`, `warning` or `none` (nothing to check, such as an agent that isn't here). Run each `fix` that is a line-lx command. Tell the person about the others.
+A check's `status` is `ok`, `failed`, `warning` or `none` (nothing to check, such as an agent that isn't here). Each `id` is one check's, and stable: `hub`, `sign-in`, `plugins`, `claude-code` (its connection), `claude-code-version`, `claude-code-plugins` (plugins missing or behind for a day), `reports`, `codex`, `pi`, `codex-agent-skill` and `pi-agent-skill` (the `use-line-lx` skill is missing, old or changed), `agents`. Run each `fix` that is a line-lx command. Tell the person about the others.
 
 `sync --json`:
 
 ```json
 {"schema": 1, "hub": "https://app.line-lx.com", "ok": true, "failed": 0, "reportError": null,
  "agents": [
-  {"target": "claude-code", "found": true, "status": "ok", "changes": [], "waiting": ["notes"],
-   "next": "Run /reload-plugins in Claude Code, or restart it."},
+  {"target": "claude-code", "found": true, "status": "ok", "location": null, "plugins": null, "changes": [],
+   "agentSkill": null, "waiting": ["notes"], "detail": null,
+   "next": "Start a new Claude Code session: it installs and updates the plugins as it starts."},
   {"target": "codex", "found": true, "status": "ok", "location": "/Users/ada/.codex/skills", "plugins": 3,
    "changes": [{"name": "notes", "version": "1.2.0", "from": "1.1.0", "action": "updated"}],
-   "agentSkill": "current", "next": "Start a new Codex session to load them."},
-  {"target": "pi", "found": false, "status": "not-found", "changes": []}]}
+   "agentSkill": "current", "waiting": [], "detail": null, "next": "Start a new Codex session to load them."},
+  {"target": "pi", "found": false, "status": "not-found", "location": null, "plugins": null, "changes": [],
+   "agentSkill": null, "waiting": [], "detail": null, "next": null}]}
 ```
 
-An agent's `status` is `ok`, `skipped`, `failed` or `not-found`. A change's `action` is `added`, `updated`, `removed` or `failed`. Give the person each `next`.
+Every agent has every field: `null` or empty when it says nothing there. An agent's `status` is `ok`, `skipped`, `failed` or `not-found`. A change's `action` is `added`, `updated`, `removed` or `failed`. `agentSkill` is the `use-line-lx` skill in Codex and pi: `added`, `updated` (a new text, or one changed here), `current`, `skipped` (a folder of that name isn't line-lx's) or `failed`. Give the person each `next`.
 
 `whoami --json`:
 
@@ -85,7 +87,7 @@ An agent's `status` is `ok`, `skipped`, `failed` or `not-found`. A change's `act
  "workspace": {"slug": "acme", "name": "Acme"}, "role": "admin", "webApp": "https://app.line-lx.com/app"}
 ```
 
-`role` is `owner`, `admin` or `member`. The README documents `status --json` and `list --json`.
+`role` is `owner`, `admin` or `member`. The README documents `status --json` and `list --json`. In both, `line-lx` in Codex and pi is the `use-line-lx` skill: its `state` is `modified` when someone changed it here, and `sync` puts it back.
 
 ### The workspace
 
@@ -133,7 +135,7 @@ An agent's `status` is `ok`, `skipped`, `failed` or `not-found`. A change's `act
 
 `skill show --json` gives `plugin` (`id`, `name`) and `skill`: the fields above, plus `content` (SKILL.md), `files` (`path`, `content`), `updatedAt` and `updatedBy`.
 
-`reviews --json` gives `plugin`, `version` (`id`, `version`, `publishedAt`) and `reviews`. Each has `skill`, `status`, `verdict`, `label`, `tone`, `counts`, `judge` (the AI judge ran), `incomplete`, `checks` and `findings` (`severity`, `title`, `description`, `category`, `source`, `file`, `line`, `remediation`, `gate`). A `gate` finding blocks a publish when the workspace turned blocking on.
+`reviews --json` gives `plugin`, `version` (`id`, `version`, `publishedAt`), `reviews` and `checksAvailable` (when there's no review: `false` on a hub that runs no scanner, else `null`). Each has `skill`, `status`, `verdict`, `label`, `tone`, `counts`, `judge` (the AI judge ran), `incomplete`, `checks` and `findings` (`severity`, `title`, `description`, `category`, `source`, `file`, `line`, `remediation`, `gate`). A `gate` finding blocks a publish when the workspace turned blocking on.
 
 `usage --json` gives `scope` (`mine` or `workspace`), `period`, `since`, `runs`, `plugins` (`name`, `route`, `line`, `runs`) and `agents` (`agent`, `name`, `runs`). With `--workspace`, also `rounded` and `hidden`: the hub protects people's privacy there.
 
@@ -149,7 +151,7 @@ A draft is a skill only the person sees. Nothing delivers it. A proposal asks a 
 |---|---|
 | `line-lx draft save <folder> --json` | Saves a skill folder as a private draft: the person's draft of that name is updated, else created. |
 | `line-lx propose <folder\|draft> --plugin <name> [--replaces <skill>] --json` | Saves the folder (or takes a saved draft by name), then proposes it. `--replaces`: a new version of that skill. |
-| `line-lx proposals --json` | The person's drafts and proposals. `draft list` is the same. |
+| `line-lx proposals [--all] --json` | The person's drafts and proposals, accepted ones from the last 30 days (`--all`: every one). `draft list` is the same. |
 | `line-lx draft show <name> --json` | One draft, with its SKILL.md and files. |
 | `line-lx withdraw <name> --json` | Takes a proposal back. It becomes a private draft again. |
 | `line-lx draft delete <name> --json` | Deletes a draft. |
@@ -166,20 +168,23 @@ The argument of `propose` is a folder when one exists at that path, else the nam
 `propose --json`:
 
 ```json
-{"schema": 1, "hub": "…", "saved": "created",
+{"schema": 1, "hub": "…", "workspace": {"slug": "acme", "name": "Acme"}, "saved": "created",
  "draft": {"id": "5c1e…", "name": "weekly-report", "description": "Use when…", "status": "proposed",
    "plugin": {"id": "8f3c…", "name": "posthog-dev-kit"}, "replaces": {"id": "41d0…", "name": "events"},
    "createdAt": "…", "proposedAt": "…", "decision": null,
    "review": {"status": "pending", "label": "Reviewing", "tone": "neutral", "counts": {"…": 0}},
    "url": "https://app.line-lx.com/app/drafts/5c1e…"},
- "reviewUrl": "https://app.line-lx.com/app/proposals/5c1e…"}
+ "reviewUrl": "https://app.line-lx.com/app/proposals/5c1e…",
+ "descriptionWarnings": [], "shellAccess": []}
 ```
 
-`saved` is `created`, `updated`, or `null` for a saved draft. Give the person `reviewUrl`: only a person accepts.
+`saved` is `created`, `updated`, or `null` for a saved draft. `workspace` is where it went: the person's active workspace, which they switch in the web app. `descriptionWarnings` and `shellAccess` are the hub's warnings on the text: fix the description's and propose again. Give the person `reviewUrl`: only a person accepts.
 
-`proposals --json` gives `drafts`, each as `draft` above. `status` is `draft`, `proposed`, `accepted` or `rejected`. `decision` is `{"by", "at", "reason"}` once a person decided. A reason is that person's words: quote it as theirs.
+`proposals --json` gives `drafts`, each as `draft` above, and `hidden`, how many accepted over 30 days ago it left out. `status` is `draft`, `proposed`, `accepted` or `rejected`. `decision` is `{"by", "at", "reason"}` once a person decided. A reason is that person's words: quote it as theirs.
 
-`draft save --json` gives `action` (`created` or `updated`), `draft` (`id`, `name`, `url`), `folder`, `files`, `bytes`, `skipped`, `descriptionWarnings` and `shellAccess`. `draft show --json` gives `draft`, `content`, `files`, `descriptionWarnings` and `shellAccess`.
+`review` is the security review of the text as proposed: `Reviewing` while it runs, then what it found, and `Safety checks are off on this hub` on a hub that runs no scanner. `findings` lists what it found (as in `reviews`) when the hub gives them to the author, else `null`.
+
+`draft save --json` gives `workspace`, `action` (`created` or `updated`), `draft` (`id`, `name`, `url`), `folder`, `files`, `bytes`, `skipped`, `descriptionWarnings` and `shellAccess`. `draft show --json` gives `draft`, `content`, `files`, `descriptionWarnings` and `shellAccess`.
 
 ## Errors and exit codes
 
@@ -188,11 +193,11 @@ With `--json`, a failed command prints one error on stdout, and exits non-zero:
 ```json
 {"error": {"code": "web_app_only",
   "message": "An agent can't publish a plugin: that is for a person, in the Line-LX web app. Ask them to do it there: https://app.line-lx.com/app/plugins/8f3c…",
-  "fix": "Only a person can do this, in the web app: give them the link.",
+  "fix": "Only a person can do this, in the web app: open the link.",
   "url": "https://app.line-lx.com/app/plugins/8f3c…"}}
 ```
 
-`url` is there only when a person must act in the web app.
+`url` is there only when a person must act in the web app. `retryAfter` is there only for `rate_limited`: the seconds to wait.
 
 | Exit | Means |
 |---|---|
@@ -200,26 +205,30 @@ With `--json`, a failed command prints one error on stdout, and exits non-zero:
 | 1 | It failed: read the error. `doctor` found a problem, or `sync` couldn't write an agent. |
 | 2 | Usage: an unknown command, flag or argument, or a name line-lx refuses. |
 | 3 | No usable sign-in. The person runs `line-lx login`. |
-| 4 | Only a person can do it, in the web app, or the person's role doesn't allow it. |
+| 4 | Only a person can do it, in the web app, or the person's role or workspace doesn't allow it. |
 
-| Code | Means | Do |
-|---|---|---|
-| `usage` | The command line is wrong. | Check the command here. |
-| `not_signed_in`, `sign_in_refused`, `hub_moved` | The sign-in is missing, expired or refused. | Ask the person to run `line-lx login`. |
-| `unreachable` | The hub didn't answer. | Try again later. |
-| `web_app_only` | Only a person can do it. | Give the person `url`. |
-| `forbidden` | The person's role doesn't allow it. | Tell them who can: an admin, an owner or the plugin's maintainer. |
-| `not_found` | No plugin, skill, draft or version of that name. | List them, then retry with the right name. |
-| `invalid_name`, `invalid_skill`, `invalid_frontmatter`, `unsupported_part`, `validation_error`, `payload_too_large` | The name or the skill breaks a rule. | Fix it as `message` says, then retry. |
-| `conflict` | The name is taken, or the plugin already has a skill of that name. | Pick another name, or use `--replaces`. |
-| `proposal_pending` | The draft is proposed, so it can't change. | Wait for the decision, or `withdraw` it first. |
-| `not_proposed` | Only a pending proposal can be withdrawn. | Check its `status` with `proposals`. |
-| `drafts_off`, `proposals_off` | The workspace turned them off. | Tell the person: an admin turns them on. |
-| `draft_limit` | The person holds 25 drafts. | Ask which one to delete. |
-| `reserved_name` | `line-lx` and `metro-lx` are reserved. | Pick another name. |
-| `not_published` | The plugin has no version yet. | A person publishes it in the web app. |
-| `rate_limited` | Too many changes at once. | Wait a minute. |
-| `no_agent` | No Claude Code, Codex or pi here. | Tell the person. |
+| Code | Exit | Means | Do |
+|---|---|---|---|
+| `usage`, `invalid_name`, `invalid_description` | 2 | The command line or a name is wrong. | Check the command here. |
+| `reserved_name` | 2 | `line-lx` and `metro-lx` are reserved. | Pick another name. |
+| `not_signed_in`, `sign_in_refused`, `hub_moved` | 3 | The sign-in is missing, expired or refused. | Ask the person to run `line-lx login`. |
+| `web_app_only` | 4 | Only a person can do it. | Give the person `url`. |
+| `forbidden` | 4 | The person's role doesn't allow it. | Tell them who can: an admin, an owner or the plugin's maintainer. |
+| `drafts_off`, `proposals_off` | 4 | The workspace turned them off. | Tell the person: an admin turns them on in Settings (`url`). The draft stays saved. |
+| `no_workspace` | 4 | The person is in no workspace. | Tell the person. |
+| `not_found` | 1 | No plugin, skill, draft or version of that name. | List them, then retry with the right name. |
+| `invalid_skill`, `invalid_frontmatter`, `unsupported_part`, `validation_error`, `payload_too_large`, `bad_request` | 1 | The skill breaks a rule. | Fix it as `message` says, then retry. |
+| `conflict` | 1 | The name is taken, or the plugin already has a skill of that name. | Pick another name, or use `--replaces`. |
+| `proposal_pending` | 1 | The draft is proposed, so it can't change. | Wait for the decision, or `withdraw` it first. |
+| `not_proposed` | 1 | Only a pending proposal can be withdrawn. | Check its `status` with `proposals`. |
+| `draft_limit` | 1 | The person holds 25 drafts. | Ask which one to delete. |
+| `not_published` | 1 | The plugin has no version yet. | A person publishes it in the web app. |
+| `unreviewed_draft` | 1 | The skill came from a draft and isn't published. | Only people see it, in the web app. |
+| `rate_limited` | 1 | Over the hub's limit: some are hourly (proposals, new plugins). | Wait `retryAfter` seconds. Don't retry sooner: every try counts. Tell the person how long. |
+| `unreachable`, `hub_error`, `failed` | 1 | The hub didn't answer, or failed. | Try again later. |
+| `no_agent` | 1 | No Claude Code, Codex or pi here. | Tell the person. |
+
+Any other 403 from the hub exits 4, any other error 1.
 
 ## Recipes
 
@@ -256,7 +265,7 @@ A fix that needs the person (`line-lx login`, `claude update`, managed settings)
 ### Check a proposal
 
 1. `line-lx proposals --json`, and find the draft by `name`.
-2. `status` says where it stands, and `review` what the security review found.
+2. `status` says where it stands, `review` what the security review found, and `findings` each finding, with its file and line.
 3. To change it: `line-lx withdraw <name> --json`, fix the folder, then propose it again.
 4. When it's `rejected`, tell the person `decision.reason`, as the reviewer's words.
 

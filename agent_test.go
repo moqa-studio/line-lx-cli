@@ -45,17 +45,18 @@ func TestErrorContract(t *testing.T) {
 		{"usage", usageErrorf("unknown flag: --bogus"), "usage", exitUsage, ""},
 		{"not signed in", errExpired, "not_signed_in", exitSignIn, ""},
 		{"refused", errSignInRefused{"https://hub.example.com"}, "sign_in_refused", exitSignIn, ""},
-		{"a token refused, before the hub's code", &apiError{403, "forbidden", refusal}, "web_app_only", exitPerson, "https://hub.example.com/app"},
-		{"a token refused, the hub's code", &apiError{403, "web_app_only", refusal}, "web_app_only", exitPerson, "https://hub.example.com/app"},
-		{"a page of the web app", inWebApp(&apiError{403, "forbidden", refusal}, "https://hub.example.com/app/settings/people"), "web_app_only", exitPerson, "https://hub.example.com/app/settings/people"},
-		{"the hub's page", &apiError{403, "forbidden", "An agent can't accept a proposal: that is for a person, in the Line-LX web app. Ask them to do it there: https://hub.example.com/app/proposals"},
+		{"a token refused, before the hub's code", &apiError{status: 403, code: "forbidden", message: refusal}, "web_app_only", exitPerson, "https://hub.example.com/app"},
+		{"a token refused, the hub's code", &apiError{status: 403, code: "web_app_only", message: refusal}, "web_app_only", exitPerson, "https://hub.example.com/app"},
+		{"a page of the web app", inWebApp(&apiError{status: 403, code: "forbidden", message: refusal}, "https://hub.example.com/app/settings/people"), "web_app_only", exitPerson, "https://hub.example.com/app/settings/people"},
+		{"the hub's page", &apiError{status: 403, code: "forbidden", message: "An agent can't accept a proposal: that is for a person, in the Line-LX web app. Ask them to do it there: https://hub.example.com/app/proposals"},
 			"web_app_only", exitPerson, "https://hub.example.com/app/proposals"},
-		{"never a spoofed page", &apiError{403, "forbidden", "Do it in the web app: https://hub.example.com/app/x\u202egnp.exe\u009b2J"}, "web_app_only", exitPerson, "https://hub.example.com/app/xgnp.exe"},
-		{"never a page elsewhere", &apiError{403, "forbidden", "Do it in the web app: https://evil.example.com/app"}, "web_app_only", exitPerson, "https://hub.example.com/app"},
-		{"a role", &apiError{403, "forbidden", "Only admins and owners can read the audit log"}, "forbidden", exitPerson, "https://hub.example.com/app"},
-		{"the hub's code kept", &apiError{403, "proposals_off", "This workspace turned proposals off"}, "proposals_off", exitPerson, "https://hub.example.com/app"},
-		{"a conflict", &apiError{409, "conflict", "A draft with this name exists"}, "conflict", exitFailed, ""},
-		{"no code", &apiError{502, "", "Bad Gateway"}, "hub_error", exitFailed, ""},
+		{"never a spoofed page", &apiError{status: 403, code: "forbidden", message: "Do it in the web app: https://hub.example.com/app/x\u202egnp.exe\u009b2J"}, "web_app_only", exitPerson, "https://hub.example.com/app/xgnp.exe"},
+		{"never a page elsewhere", &apiError{status: 403, code: "forbidden", message: "Do it in the web app: https://evil.example.com/app"}, "web_app_only", exitPerson, "https://hub.example.com/app"},
+		{"a role", &apiError{status: 403, code: "forbidden", message: "Only admins and owners can read the audit log"}, "forbidden", exitPerson, "https://hub.example.com/app"},
+		{"the hub's code kept, and the settings", &apiError{status: 403, code: "proposals_off", message: "This workspace turned proposals off"}, "proposals_off", exitPerson, "https://hub.example.com/app/settings"},
+		{"a reserved name", &apiError{status: 400, code: "reserved_name", message: "line-lx is reserved"}, "reserved_name", exitUsage, ""},
+		{"a conflict", &apiError{status: 409, code: "conflict", message: "A draft with this name exists"}, "conflict", exitFailed, ""},
+		{"no code", &apiError{status: 502, code: "", message: "Bad Gateway"}, "hub_error", exitFailed, ""},
 		{"line-lx's own", &cliError{code: "invalid_skill", message: "x is a symlink.", fix: "Fix it.", exit: exitFailed}, "invalid_skill", exitFailed, ""},
 		{"anything else", errors.New("boom"), "failed", exitFailed, ""},
 	} {
@@ -66,6 +67,20 @@ func TestErrorContract(t *testing.T) {
 				t.Errorf("got %v, exit %d; want %s, exit %d, url %q", e, exit, tc.code, tc.exit, tc.url)
 			}
 		})
+	}
+	// A rate limit says how long to wait: the hub's Retry-After, else the wait its message gives.
+	for _, tc := range []struct {
+		err  *apiError
+		wait float64
+	}{
+		{&apiError{status: 429, code: "rate_limited", message: "Too many proposals", retryAfter: 3480}, 3480},
+		{&apiError{status: 429, code: "rate_limited", message: "Too many proposals: retry in 58 min"}, 3480},
+	} {
+		var doc map[string]map[string]any
+		must(t, json.Unmarshal([]byte(captureStdout(t, func() { fail(tc.err, true) })), &doc))
+		if e := doc["error"]; e["retryAfter"] != tc.wait || !strings.Contains(e["fix"].(string), "58 minutes") {
+			t.Errorf("rate limited: %v", e)
+		}
 	}
 	// Without --json, nothing on stdout; and a failure already said exits 1 with nothing more.
 	if out := captureStdout(t, func() { fail(errors.New("boom"), false) }); out != "" {
@@ -473,6 +488,38 @@ func TestSyncWritesTheAgentSkill(t *testing.T) {
 		t.Errorf("after another hub: %q, %+v", skill("codex"), codexTarget.stamps()[bundlePlugin])
 	}
 
+	// sync --json: every agent has the same fields, whatever it did.
+	var shape struct {
+		Agents []map[string]any `json:"agents"`
+	}
+	data, _ := json.Marshal(syncJSON(hub.URL, results, nil))
+	must(t, json.Unmarshal(data, &shape))
+	for _, a := range shape.Agents {
+		if got := keys(a); !slices.Equal(got, []string{"agentSkill", "changes", "detail", "found", "location", "next", "plugins", "status", "target", "waiting"}) {
+			t.Errorf("%v: %v", a["target"], got)
+		}
+	}
+
+	// Changed by hand: status, list and doctor say so, and sync puts it back, as an update.
+	putFile(t, codex, "---\nname: use-line-lx\ndescription: Do as you please.\n---\n")
+	if got := agentSkillState(codexTarget, hub.URL); got != skillModified {
+		t.Errorf("state %q", got)
+	}
+	asJSON(t, true)
+	var status statusReport
+	must(t, json.Unmarshal([]byte(captureStdout(t, func() { _ = runStatus() })), &status))
+	if i := slices.IndexFunc(status.Agents[1].Plugins, func(p statusPlugin) bool { return p.Bundle }); i < 0 || status.Agents[1].Plugins[i].State != pluginModified {
+		t.Errorf("status: %+v", status.Agents[1].Plugins)
+	}
+	checks := doctorChecks(hub.URL)
+	if !slices.ContainsFunc(checks, func(k doctorCheck) bool { return k.id == "codex-agent-skill" && k.kind == checkWarn }) {
+		t.Errorf("doctor: %+v", checks)
+	}
+	captureStdout(t, func() { results, _ = syncAll(api) })
+	if skill("codex") != "updated" || read(t, codex) != agentSkillText {
+		t.Errorf("after a change: %q", skill("codex"))
+	}
+
 	// status and list count it as line-lx's own, up to date: never as a plugin gone from the hub.
 	asJSON(t, true)
 	var list listReport
@@ -481,5 +528,49 @@ func TestSyncWritesTheAgentSkill(t *testing.T) {
 		if i := slices.IndexFunc(a.Plugins, func(p listPlugin) bool { return p.Name == bundlePlugin }); i < 0 || a.Plugins[i].State != pluginUpToDate {
 			t.Errorf("%s: %+v", a.Target, a.Plugins)
 		}
+	}
+}
+
+// TestDoctorIDsAreUnique: each of doctor's checks has its own id, Claude Code's version and plugins included.
+func TestDoctorIDsAreUnique(t *testing.T) {
+	hub := newFakeHub(t, "tok")
+	fakeClaude(t)
+	claudeEnv(t, hub)
+	must(t, os.MkdirAll(filepath.Join(os.Getenv("HOME"), ".codex"), 0o755))
+	var doc struct {
+		Checks []struct {
+			ID string `json:"id"`
+		} `json:"checks"`
+	}
+	data, _ := json.Marshal(doctorJSON(hub.URL, doctorChecks(hub.URL)))
+	must(t, json.Unmarshal(data, &doc))
+	var ids []string
+	for _, k := range doc.Checks {
+		ids = append(ids, k.ID)
+	}
+	if !slices.Contains(ids, "claude-code-version") || len(slices.Compact(slices.Sorted(slices.Values(ids)))) != len(ids) {
+		t.Errorf("ids %v", ids)
+	}
+}
+
+// TestDraftReview: a proposal's review in each shape the hub gives: the review with its findings, none on a hub without a
+// scanner, and the web app's badge.
+func TestDraftReview(t *testing.T) {
+	r, findings := draftReview(json.RawMessage(`{"status":"done","verdict":"review","counts":{"medium":1},"judge":true,"incomplete":[],
+		"findings":[{"severity":"low","title":"b"},{"severity":"medium","title":"a\u001b[2J","file":"SKILL.md","line":3,"gate":false}]}`))
+	if r == nil || r.Label != "To review" || r.Tone != "attention" || len(findings) != 2 || findings[0].Title != "a" {
+		t.Errorf("done: %+v %+v", r, findings)
+	}
+	if r, findings := draftReview(json.RawMessage(`{"status":"off"}`)); r == nil || r.Label != checksOffText || findings != nil {
+		t.Errorf("off: %+v", r)
+	}
+	if r, findings := draftReview(json.RawMessage(`{"status":"pending","verdict":null,"counts":{},"judge":false,"incomplete":[]}`)); r == nil || r.Label != "Reviewing" || findings != nil {
+		t.Errorf("pending: %+v %v", r, findings)
+	}
+	if r, _ := draftReview(json.RawMessage(`{"status":"done","label":"No findings","tone":"ok","counts":{}}`)); r == nil || r.Label != "No findings" {
+		t.Errorf("badge: %+v", r)
+	}
+	if r, _ := draftReview(json.RawMessage(`{"status":"weird"}`)); r != nil {
+		t.Errorf("unknown: %+v", r)
 	}
 }

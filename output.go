@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -47,17 +48,15 @@ func printJSON(v any) error {
 	return enc.Encode(v)
 }
 
-// cliError is a failure as an agent reads it: a stable code, what happened, what to do, and, for what only a person
-// can do, the web app's link. say is the line for people, when it isn't the message and the fix.
+// cliError is a failure as an agent reads it: a stable code, what happened, what to do, for what only a person can do
+// the web app's link, and for a rate limit, the seconds to wait.
 type cliError struct {
-	code, message, fix, url, say string
-	exit                         int
+	code, message, fix, url string
+	retryAfter              int
+	exit                    int
 }
 
 func (e *cliError) Error() string {
-	if e.say != "" {
-		return e.say
-	}
 	if e.fix == "" {
 		return e.message
 	}
@@ -75,25 +74,51 @@ func usageErrorf(format string, a ...any) error { return usageError{fmt.Errorf(f
 // webApp is a page of the hub's web app.
 func webApp(hub, path string) string { return hub + "/app" + path }
 
-// fixes is what to do about each of the hub's error codes an agent meets, when the hub gave no better.
+// fixes is what to do about each error code, when nothing better is known. Each reads right for the person and for
+// their agent: the guide tells the agent which ones are the person's to do.
 var fixes = map[string]string{
-	"proposals_off":       "This workspace turned proposals off: an admin turns them on in the web app's Settings. The draft stays saved.",
-	"drafts_off":          "This workspace turned drafts from agents off: an admin turns them on in the web app's Settings.",
+	"usage":               "Run `line-lx --help`, or `line-lx guide` for every command.",
+	"not_signed_in":       "Run `line-lx login`: it signs in in the browser.",
+	"hub_moved":           "Run `line-lx login`: it signs in in the browser.",
+	"sign_in_refused":     "Run `line-lx login`: it signs in in the browser.",
+	"unreachable":         "Check the network, then try again: `line-lx doctor` checks the hub.",
+	"no_agent":            "Install Claude Code, Codex or pi, then run `line-lx sync`.",
+	"failed":              "`line-lx doctor` checks the hub and this machine.",
+	"proposals_off":       "An admin turns proposals on in the web app's Settings. The draft stays saved.",
+	"drafts_off":          "An admin turns drafts from agents on in the web app's Settings.",
 	"draft_limit":         "Delete a draft you don't need (`line-lx draft delete <name>`), then try again.",
 	"proposal_pending":    "Wait for the decision, or take the proposal back first: `line-lx withdraw <name>`.",
-	"not_proposed":        "Only a proposal that waits for a decision can be taken back: `line-lx proposals --json` says where each stands.",
+	"not_proposed":        "Only a proposal that waits for a decision can be taken back: `line-lx proposals` says where each stands.",
 	"conflict":            "That name is taken: pick another, or update the one that exists.",
 	"reserved_name":       "Pick another name: line-lx and metro-lx are reserved.",
-	"rate_limited":        "Wait a minute, then try again.",
 	"validation_error":    "Fix what the message says, then try again.",
 	"invalid_frontmatter": "Give SKILL.md a frontmatter with `name:` (the skill's name) and a `description:` of 1 to 1,024 characters.",
 	"unsupported_part":    "Take the hooks, the MCP servers and any shell command that runs on load out of SKILL.md: the hub delivers skills only.",
 	"payload_too_large":   "Make the skill smaller: at most 2 MB in all.",
-	"not_found":           "Check the name: `line-lx plugins --json` lists the plugins, `line-lx proposals --json` your drafts.",
+	"not_found":           "Check the name: `line-lx plugins` lists the plugins, `line-lx proposals` the drafts.",
 	"unreviewed_draft":    "It came from a draft and isn't published yet: only people see it, in the web app.",
-	"no_workspace":        "The person isn't in a workspace: they ask an admin for an invitation.",
-	"forbidden":           "The person's role doesn't allow it: an admin, an owner or the plugin's maintainer can, in the web app.",
-	"web_app_only":        "Only a person can do this, in the web app: give them the link.",
+	"no_workspace":        "Ask an admin for an invitation to a workspace.",
+	"forbidden":           "The role doesn't allow it: an admin, an owner or the plugin's maintainer can, in the web app.",
+	"web_app_only":        "Only a person can do this, in the web app: open the link.",
+}
+
+// exits are the exit codes of the codes that don't exit 1: the guide's table lists them all.
+var exits = map[string]int{
+	"usage": exitUsage, "invalid_name": exitUsage, "invalid_description": exitUsage, "reserved_name": exitUsage,
+	"not_signed_in": exitSignIn, "hub_moved": exitSignIn, "sign_in_refused": exitSignIn,
+	"web_app_only": exitPerson, "forbidden": exitPerson, "proposals_off": exitPerson, "drafts_off": exitPerson, "no_workspace": exitPerson,
+}
+
+// failure is an error of line-lx's own code, with its fix and exit code.
+func failure(code, message string) *cliError {
+	return &cliError{code: code, message: message, fix: fixes[code], exit: exitOf(code)}
+}
+
+func exitOf(code string) int {
+	if exit, ok := exits[code]; ok {
+		return exit
+	}
+	return exitFailed
 }
 
 // errorOf turns any error into the contract's terms. hub is the current hub, for the web app's link ("" when unknown).
@@ -108,23 +133,21 @@ func errorOf(err error, hub string) *cliError {
 	case errors.As(err, &ce):
 		return ce
 	case errors.As(err, &usage):
-		return &cliError{code: "usage", message: clean(err.Error()), fix: "Run `line-lx --help`, or `line-lx guide` for every command.", exit: exitUsage}
+		return failure("usage", clean(err.Error()))
+	case errors.As(err, &none) && none == errMovedSignIn:
+		return failure("hub_moved", none.msg)
 	case errors.As(err, &none):
-		code := "not_signed_in"
-		if none == errMovedSignIn {
-			code = "hub_moved"
-		}
-		return &cliError{code: code, message: none.msg, fix: "Ask the person to run `line-lx login`: they sign in in their browser.", say: none.msg, exit: exitSignIn}
+		return failure("not_signed_in", none.msg)
 	case errors.As(err, &refused):
-		return &cliError{code: "sign_in_refused", message: refused.Error(), fix: "Ask the person to run `line-lx login`: they sign in in their browser.", say: refused.Error(), exit: exitSignIn}
+		return failure("sign_in_refused", refused.Error())
 	case errors.As(err, &away):
-		return &cliError{code: "unreachable", message: away.Error(), fix: "Check the network, then try again: `line-lx doctor --json` checks the hub.", say: away.Error(), exit: exitFailed}
+		return failure("unreachable", away.Error())
 	case errors.Is(err, errNoAgent):
-		return &cliError{code: "no_agent", message: err.Error(), fix: "The person installs Claude Code, Codex or pi, then runs `line-lx sync`.", say: err.Error(), exit: exitFailed}
+		return failure("no_agent", err.Error())
 	case errors.As(err, &ae):
 		return hubError(ae, hub, webApp(hub, ""))
 	}
-	return &cliError{code: "failed", message: clean(err.Error()), fix: "Read the message. `line-lx doctor --json` checks the hub and this machine.", say: clean(err.Error()), exit: exitFailed}
+	return failure("failed", clean(err.Error()))
 }
 
 // hubError is the hub's refusal in the contract's terms: its code kept, and for what only a person can do (a 403 to a
@@ -142,9 +165,16 @@ func hubError(ae *apiError, hub, url string) *cliError {
 	if ae.status == http.StatusForbidden && (code == "web_app_only" || code == "forbidden" && strings.Contains(strings.ToLower(ae.message), "web app")) {
 		code = "web_app_only"
 	}
-	e := &cliError{code: code, message: clean(ae.message), fix: fixes[code], exit: exitFailed}
+	e := failure(code, clean(ae.message))
 	if e.fix == "" {
-		e.fix = "Try again later; `line-lx doctor --json` checks the hub."
+		e.fix = "Try again later: `line-lx doctor` checks the hub."
+	}
+	if code == "rate_limited" {
+		e.retryAfter = ae.retryAfter
+		if e.retryAfter == 0 {
+			e.retryAfter = waitIn(e.message)
+		}
+		e.fix = "Wait " + waitText(e.retryAfter) + " before you try again, and don't retry sooner: the hub counts every try."
 	}
 	// The hub names the page where the person does it: its link wins over line-lx's guess, when it is on the hub.
 	// Taken from the cleaned message, so it holds no escape sequence or bidi override.
@@ -152,20 +182,47 @@ func hubError(ae *apiError, hub, url string) *cliError {
 		url = link
 	}
 	switch {
-	case code == "web_app_only":
-		e.url, e.exit = url, exitPerson
-		e.say = "Only a person can do this, in the web app: " + url
-		if strings.Contains(e.message, url) {
-			e.say = e.message
-		}
+	case code == "proposals_off" || code == "drafts_off":
+		e.url = webApp(hub, "/settings") // where an admin turns them on
 	case ae.status == http.StatusForbidden:
 		e.url, e.exit = url, exitPerson
 	}
-	if e.say == "" {
-		e.say = ae.Error()
-	}
 	return e
 }
+
+// waitIn reads a wait in the hub's message, such as "retry in 58 min", in seconds; 0 when it says none.
+func waitIn(message string) int {
+	m := waitPhrase.FindStringSubmatch(message)
+	if m == nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(m[1])
+	switch unit := strings.ToLower(m[2]); {
+	case strings.HasPrefix(unit, "h"):
+		return n * 3600
+	case strings.HasPrefix(unit, "m"):
+		return n * 60
+	}
+	return n
+}
+
+var waitPhrase = regexp.MustCompile(`(?i)\b(\d{1,6})\s*(hours?|h|minutes?|mins?|m|seconds?|secs?|s)\b`)
+
+// waitText is a wait for people: "58 minutes", "30 seconds", or "a while" when unknown.
+func waitText(seconds int) string {
+	switch {
+	case seconds <= 0:
+		return "a while (at least an hour for an hourly limit)"
+	case seconds < 120:
+		return plural(seconds, "second")
+	case seconds < 2*3600:
+		return plural((seconds+59)/60, "minute")
+	}
+	return plural((seconds+3599)/3600, "hour")
+}
+
+// backticked is the first command a fix names.
+var backticked = regexp.MustCompile("`[^`]+`")
 
 // hubURL finds a link in the hub's message.
 var hubURL = regexp.MustCompile(`https?://[^\s"'<>]+`)
@@ -180,8 +237,9 @@ func inWebApp(err error, url string) error {
 	return err
 }
 
-// fail reports a failed command and returns its exit code: one line on stderr, or with JSON, the error object on
-// stdout. A command that already said what failed (errSilent) exits 1 and says nothing more.
+// fail reports a failed command and returns its exit code. For people, on stderr in the look of the others: what
+// failed, what to do, and the web app's link. With JSON, the error object on stdout. A command that already said what
+// failed (errSilent) exits 1 and says nothing more.
 func fail(err error, asJSON bool) int {
 	if _, ok := err.(errSilent); ok {
 		return exitFailed
@@ -193,10 +251,22 @@ func fail(err error, asJSON bool) int {
 		if e.url != "" {
 			body = append(body, field{"url", e.url})
 		}
+		if e.retryAfter > 0 {
+			body = append(body, field{"retryAfter", e.retryAfter})
+		}
 		_ = printJSON(object{{"error", body}})
-	} else {
-		fmt.Fprintln(os.Stderr, e.Error())
+		return e.exit
 	}
+	c := colorDepth(os.Stderr)
+	lines := append([]string{""}, markedRowAt(c.mark(checkFail), nil, "", 5, plain(e.message))...)
+	// A fix the message already gives, such as "Run `line-lx login`.", isn't said twice.
+	if cmd := backticked.FindString(e.fix); e.fix != "" && !strings.Contains(e.message, e.fix) && (cmd == "" || !strings.Contains(e.message, cmd)) {
+		lines = append(lines, fixRow(c, 5, e.fix)...)
+	}
+	if e.url != "" && !strings.Contains(e.message, e.url) {
+		lines = append(lines, paragraph(7, plain(e.url))...)
+	}
+	fmt.Fprintln(os.Stderr, strings.Join(lines, "\n"))
 	return e.exit
 }
 

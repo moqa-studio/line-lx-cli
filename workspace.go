@@ -466,7 +466,7 @@ func runSkillShow(ref string) error {
 	i := slices.IndexFunc(skills, func(s apiSkill) bool { return s.Name == skillName })
 	if i < 0 {
 		return &cliError{code: "not_found", message: pluginName + " has no skill named " + skillName + ".",
-			fix: "Run `line-lx plugin show " + pluginName + " --json` for its skills. A skill moved in from a draft shows once it is published.", exit: exitFailed}
+			fix: "Run `line-lx plugin show " + pluginName + "` for its skills. A skill moved in from a draft shows once it is published.", exit: exitFailed}
 	}
 	s := skills[i]
 	var versions []apiVersion
@@ -649,10 +649,20 @@ func runReviews(name, version string) error {
 	for _, skill := range sortedKeys(reviews) {
 		out = append(out, reviewJSON(reviews[skill]))
 	}
-	if jsonOut {
-		return printJSON(doc(api.hub, object{{"plugin", map[string]string{"id": p.ID, "name": p.Name}}, {"version", map[string]any{"id": ver.ID, "version": ver.Version, "publishedAt": parseTime(&ver.PublishedAt)}}, {"reviews", out}}))
+	// No review: say why when it's the hub's, which runs no scanner. null when it doesn't say.
+	var checks *bool
+	if len(out) == 0 {
+		var settings struct {
+			Available *bool `json:"available"`
+		}
+		if api.do("GET", "/api/review-settings", nil, &settings) == nil {
+			checks = settings.Available
+		}
 	}
-	renderReviews(os.Stdout, p.Name, *ver, out, time.Now(), colorDepth(os.Stdout))
+	if jsonOut {
+		return printJSON(doc(api.hub, object{{"plugin", map[string]string{"id": p.ID, "name": p.Name}}, {"version", map[string]any{"id": ver.ID, "version": ver.Version, "publishedAt": parseTime(&ver.PublishedAt)}}, {"reviews", out}, {"checksAvailable", checks}}))
+	}
+	renderReviews(os.Stdout, p.Name, *ver, out, checks != nil && !*checks, time.Now(), colorDepth(os.Stdout))
 	return nil
 }
 
@@ -678,7 +688,7 @@ func findVersion(api *hubClient, pluginID, version string) (*latestVersion, erro
 		}
 		before = page[len(page)-1].PublishedAt
 	}
-	return nil, &cliError{code: "not_found", message: "No version " + version + " of this plugin.", fix: "Run `line-lx plugin show <plugin> --json` for its versions.", exit: exitFailed}
+	return nil, &cliError{code: "not_found", message: "No version " + version + " of this plugin.", fix: "Run `line-lx plugin show <plugin>` for its versions.", exit: exitFailed}
 }
 
 func reviewJSON(r apiReview) reviewOut {
@@ -701,16 +711,22 @@ func reviewJSON(r apiReview) reviewOut {
 		}
 		out.Checks = append(out.Checks, k)
 	}
-	for _, f := range r.Findings {
+	out.Findings = findingsOf(r.Findings)
+	return out
+}
+
+// findingsOf checks a review's findings, the ones that weigh most first.
+func findingsOf(in []apiFinding) []findingOut {
+	out := []findingOut{}
+	for _, f := range in {
 		if !slices.Contains(severities, f.Severity) {
 			continue
 		}
-		out.Findings = append(out.Findings, findingOut{Severity: f.Severity, Title: bounded(f.Title, 200), Description: bounded(f.Description, 1000),
+		out = append(out, findingOut{Severity: f.Severity, Title: bounded(f.Title, 200), Description: bounded(f.Description, 1000),
 			Category: bounded(f.Category, 60), Source: bounded(f.Source, 20), File: boundedPtr(f.File, 300), Line: f.Line,
 			Remediation: boundedPtr(f.Remediation, 500), Gate: f.Gate})
 	}
-	// The ones that weigh most first.
-	slices.SortStableFunc(out.Findings, func(a, b findingOut) int {
+	slices.SortStableFunc(out, func(a, b findingOut) int {
 		return slices.Index(severities, a.Severity) - slices.Index(severities, b.Severity)
 	})
 	return out
@@ -733,7 +749,7 @@ var sourceShort = map[string]string{"cisco": "Cisco", "metro": "Line-LX", "gitle
 // findingsShown is how many findings a skill shows for people; --json has them all.
 const findingsShown = 8
 
-func renderReviews(w io.Writer, plugin string, ver latestVersion, reviews []reviewOut, now time.Time, c painter) {
+func renderReviews(w io.Writer, plugin string, ver latestVersion, reviews []reviewOut, checksOff bool, now time.Time, c painter) {
 	writeHeader(w, c, []seg{plain("Reviews · " + plugin + " v" + clean(ver.Version))}, []seg{{when(ver.PublishedAt, now), c.dim}})
 	fmt.Fprintln(w)
 	at := 26
@@ -752,35 +768,8 @@ func renderReviews(w io.Writer, plugin string, ver latestVersion, reviews []revi
 			head.at(at, append([]seg{mark, plain(" ")}, parts...)...)
 		}
 		fmt.Fprintln(w, head.String())
-		for j, f := range r.Findings {
-			if j == findingsShown {
-				fmt.Fprintln(w, new(row).at(at+2, seg{fmt.Sprintf("… and %d more: --json has them all.", len(r.Findings)-j), c.dim}).String())
-				break
-			}
-			sev := seg{strings.ToUpper(f.Severity), nil}
-			switch {
-			case f.Gate:
-				sev.paint = c.red
-			case f.Severity == "critical" || f.Severity == "high" || f.Severity == "medium":
-				sev.paint = c.bold
-			}
-			fmt.Fprintln(w, new(row).at(at+2, sev).at(at+10, plain(fitWords(f.Title, screenWidth-at-10))).String())
-			where := []string{}
-			if f.File != nil {
-				loc := *f.File
-				if f.Line != nil {
-					loc += ":" + strconv.Itoa(*f.Line)
-				}
-				where = append(where, loc)
-			}
-			where = append(where, f.Category)
-			where = append(where, sourceShort[f.Source])
-			if f.Gate {
-				where = append(where, "blocks a publish")
-			}
-			for _, l := range paragraph(at+10, seg{strings.Join(slices.DeleteFunc(where, func(s string) bool { return s == "" }), " · "), c.dim}) {
-				fmt.Fprintln(w, l)
-			}
+		for _, l := range findingRows(c, r.Findings, at+2) {
+			fmt.Fprintln(w, l)
 		}
 		for _, k := range r.Checks {
 			if k.Status == "ran" || k.Status == "partial" {
@@ -790,7 +779,11 @@ func renderReviews(w io.Writer, plugin string, ver latestVersion, reviews []revi
 		judged = judged || r.Judge
 	}
 	if len(reviews) == 0 {
-		for _, l := range paragraph(2, plain("No review for this version.")) {
+		why := "No review for this version."
+		if checksOff {
+			why = checksOffText + ": no skill is reviewed. An admin sets up the scanner, in the web app's Settings."
+		}
+		for _, l := range paragraph(2, plain(why)) {
 			fmt.Fprintln(w, l)
 		}
 	}
@@ -814,6 +807,40 @@ func renderReviews(w io.Writer, plugin string, ver latestVersion, reviews []revi
 	for _, l := range paragraph(2, seg{"Run `line-lx reviews " + plugin + " --version <version>` for another version.", c.dim}) {
 		fmt.Fprintln(w, l)
 	}
+}
+
+// findingRows are a review's findings for people, from column at: each one's severity and title, then where it is and
+// what found it. The first findingsShown; --json has them all.
+func findingRows(c painter, findings []findingOut, at int) []string {
+	var out []string
+	for j, f := range findings {
+		if j == findingsShown {
+			out = append(out, new(row).at(at, seg{fmt.Sprintf("… and %d more: --json has them all.", len(findings)-j), c.dim}).String())
+			break
+		}
+		sev := seg{strings.ToUpper(f.Severity), nil}
+		switch {
+		case f.Gate:
+			sev.paint = c.red
+		case f.Severity == "critical" || f.Severity == "high" || f.Severity == "medium":
+			sev.paint = c.bold
+		}
+		out = append(out, new(row).at(at, sev).at(at+8, plain(fitWords(f.Title, screenWidth-at-8))).String())
+		var where []string
+		if f.File != nil {
+			loc := *f.File
+			if f.Line != nil {
+				loc += ":" + strconv.Itoa(*f.Line)
+			}
+			where = append(where, loc)
+		}
+		where = append(where, f.Category, sourceShort[f.Source])
+		if f.Gate {
+			where = append(where, "blocks a publish")
+		}
+		out = append(out, paragraph(at+8, seg{strings.Join(slices.DeleteFunc(where, func(s string) bool { return s == "" }), " · "), c.dim})...)
+	}
+	return out
 }
 
 // --- members ---

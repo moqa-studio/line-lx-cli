@@ -226,18 +226,19 @@ func syncTo(api *hubClient, w io.Writer) (results []*agentResult, reportErr, err
 	return results, nil, nil
 }
 
-// syncAgentOut is what a sync did for one agent, in `sync --json`.
+// syncAgentOut is what a sync did for one agent, in `sync --json`: every field always there, null or empty when it
+// says nothing for that agent.
 type syncAgentOut struct {
 	Target     string      `json:"target"`
 	Found      bool        `json:"found"`
-	Status     string      `json:"status"` // ok, skipped, failed or not-found
-	Location   string      `json:"location,omitempty"`
-	Plugins    *int        `json:"plugins,omitempty"` // Codex and pi: the hub's plugins it has now
-	Changes    []changeOut `json:"changes"`
-	AgentSkill string      `json:"agentSkill,omitempty"` // Codex and pi: the use-line-lx skill, added, updated, current or failed
-	Waiting    []string    `json:"waiting,omitempty"`    // Claude Code: plugins it installs or updates at its next start
-	Detail     string      `json:"detail,omitempty"`     // why it was skipped or failed, or what to know
-	Next       string      `json:"next,omitempty"`       // what the person does for the agent to load it
+	Status     string      `json:"status"`     // ok, skipped, failed or not-found
+	Location   *string     `json:"location"`   // Codex and pi: the skills folder
+	Plugins    *int        `json:"plugins"`    // Codex and pi: the hub's plugins it has now
+	Changes    []changeOut `json:"changes"`    // what this sync changed
+	AgentSkill *string     `json:"agentSkill"` // Codex and pi: the use-line-lx skill, added, updated, current, skipped or failed
+	Waiting    []string    `json:"waiting"`    // Claude Code: plugins it installs or updates at its next start
+	Detail     *string     `json:"detail"`     // why it was skipped or failed, or what to know
+	Next       *string     `json:"next"`       // what the person does for the agent to load it
 }
 
 type changeOut struct {
@@ -264,35 +265,46 @@ func syncJSON(hub string, results []*agentResult, reportErr error) object {
 		return out
 	}
 	agents := []syncAgentOut{}
+	text := func(s string) *string {
+		if s == "" {
+			return nil
+		}
+		return &s
+	}
 	for _, target := range []string{claudeTarget, "codex", "pi"} {
 		r, found := byName[target]
-		a := syncAgentOut{Target: target, Found: found, Status: "not-found", Changes: []changeOut{}}
+		a := syncAgentOut{Target: target, Found: found, Status: "not-found", Changes: []changeOut{}, Waiting: []string{}}
 		switch {
 		case !found:
 		case r.skipped != "":
-			a.Status, a.Detail = "skipped", r.skipped
+			a.Status, a.Detail = "skipped", text(r.skipped)
 		case r.err != "":
-			a.Status, a.Detail = "failed", r.err
+			a.Status, a.Detail = "failed", text(r.err)
 		case r.claude != nil:
 			a.Status, a.Changes = "ok", changes(r.claude.updated)
-			a.Waiting = append(append([]string{}, r.claude.pending...), r.claude.behind...)
+			a.Waiting = append(append(a.Waiting, r.claude.pending...), r.claude.behind...)
 			switch {
 			case len(r.claude.updated) > 0:
-				a.Next = "Restart Claude Code to run the new versions."
+				a.Next = text("Restart Claude Code to run the new versions.")
 			case r.claude.reload:
-				a.Next = "Run /reload-plugins in Claude Code, or restart it."
+				a.Next = text("Run /reload-plugins in Claude Code, or restart it.")
+			case len(a.Waiting) > 0 || !r.claude.now:
+				a.Next = text("Start a new Claude Code session: it installs and updates the plugins as it starts.")
 			}
 			if r.outdated != "" {
-				a.Detail = outdatedText(r.outdated)
+				a.Detail = text(outdatedText(r.outdated))
 			}
 		default:
 			n := r.delivered + r.current
-			a.Status, a.Location, a.Plugins, a.Changes, a.AgentSkill = "ok", r.where, &n, changes(r.changes), r.agentSkill
+			a.Status, a.Location, a.Plugins, a.Changes, a.AgentSkill = "ok", text(r.where), &n, changes(r.changes), text(r.agentSkill)
 			if r.failed > 0 {
 				a.Status = "failed"
 			}
 			if r.delivered+r.removed > 0 || r.agentSkill == "added" || r.agentSkill == "updated" {
-				a.Next = nextStep(target)
+				a.Next = text(nextStep(target))
+			}
+			if r.agentSkill == "skipped" {
+				a.Detail = text("A " + bundlePlugin + " folder here isn't line-lx's, so it left it alone, without the " + agentSkillName + " skill.")
 			}
 		}
 		agents = append(agents, a)
@@ -511,7 +523,7 @@ type listAgent struct {
 type listPlugin struct {
 	Name          string  `json:"name"`
 	Version       string  `json:"version"`
-	State         string  `json:"state"` // up-to-date, behind, not-in-hub, other-hub, or installed (the hub's latest is unknown)
+	State         string  `json:"state"` // up-to-date, behind, not-in-hub, other-hub, modified, or installed (the hub's latest is unknown)
 	LatestVersion *string `json:"latestVersion"`
 	From          string  `json:"from,omitempty"`
 }
@@ -606,6 +618,13 @@ func runList() error {
 		a := listAgent{Target: t.name, Found: t.detected(), Plugins: []listPlugin{}}
 		if a.Found {
 			a.Location, a.Plugins = t.dir, plugins(fileInstalled(t), true)
+			if agentSkillState(t, hub) == skillModified {
+				for i := range a.Plugins {
+					if a.Plugins[i].Name == bundlePlugin {
+						a.Plugins[i].State = pluginModified
+					}
+				}
+			}
 		}
 		r.Agents = append(r.Agents, a)
 	}
@@ -671,6 +690,8 @@ func renderList(w io.Writer, r listReport, c painter) {
 				state.text = "not in the hub anymore"
 			case pluginOtherHub:
 				state.text = "from " + p.From
+			case pluginModified:
+				state = seg{"changed here: run `line-lx sync`", c.bold}
 			}
 			if state.text != "" { // without the hub's answer, there's nothing to compare with
 				row.at(5+names+2+versions+3, state)
@@ -687,6 +708,7 @@ func renderList(w io.Writer, r listReport, c painter) {
 // doctorCheck is one of doctor's rows: its outcome, what it checks, what it found (text, then more in dim), what to do
 // about it, and a dim note.
 type doctorCheck struct {
+	id                string // for --json: stable, one per check; "" is its label's
 	kind              int
 	label, text, more string
 	fix, note         string
@@ -733,7 +755,11 @@ func doctorJSON(hub string, checks []doctorCheck) object {
 		case checkWarn:
 			warnings++
 		}
-		out = append(out, checkOut{ID: strings.ReplaceAll(strings.ToLower(k.label), " ", "-"), Label: k.label, Status: status,
+		id := k.id
+		if id == "" {
+			id = strings.ReplaceAll(strings.ToLower(k.label), " ", "-")
+		}
+		out = append(out, checkOut{ID: id, Label: k.label, Status: status,
 			Detail: strings.TrimPrefix(k.text+k.more, " "), Fix: k.fix, Note: k.note})
 	}
 	return doc(hub, object{{"ok", problems == 0}, {"problems", problems}, {"warnings", warnings}, {"checks", out}})
@@ -816,11 +842,11 @@ func doctorChecks(hub string) []doctorCheck {
 			version, good := claudeVersionOK(string(out))
 			switch {
 			case err != nil:
-				add(doctorCheck{kind: checkWarn, label: name, text: "can't tell its version: " + err.Error()})
+				add(doctorCheck{id: "claude-code-version", kind: checkWarn, label: name, text: "can't tell its version: " + err.Error()})
 			case !good:
-				add(doctorCheck{kind: checkWarn, label: name, text: outdatedText(version), fix: claudeUpdate})
+				add(doctorCheck{id: "claude-code-version", kind: checkWarn, label: name, text: outdatedText(version), fix: claudeUpdate})
 			default:
-				add(doctorCheck{kind: checkOK, label: name, text: version, more: " · " + minClaudeVersion + " or later"})
+				add(doctorCheck{id: "claude-code-version", kind: checkOK, label: name, text: version, more: " · " + minClaudeVersion + " or later"})
 			}
 		}
 		// A warning, as in the session notice: plugins out for a day that Claude Code still lacks.
@@ -828,9 +854,9 @@ func doctorChecks(hub string) []doctorCheck {
 			if hv := askInstalled(api); hv.status == hubOK && hv.workspace != nil {
 				slug := hv.workspace.Slug
 				if missing, behind := noticeLag(hub, slug, hv, readClaudeLocal(hub, slug), turnedOff(market)); len(missing) > 0 {
-					add(doctorCheck{kind: checkWarn, label: name, text: plural(len(missing), "plugin") + " not installed for over a day", more: " · " + names(missing), fix: "Run `line-lx sync`."})
+					add(doctorCheck{id: "claude-code-plugins", kind: checkWarn, label: name, text: plural(len(missing), "plugin") + " not installed for over a day", more: " · " + names(missing), fix: "Run `line-lx sync`."})
 				} else if len(behind) > 0 {
-					add(doctorCheck{kind: checkWarn, label: name, text: plural(len(behind), "plugin") + " behind for over a day", more: " · " + names(behind),
+					add(doctorCheck{id: "claude-code-plugins", kind: checkWarn, label: name, text: plural(len(behind), "plugin") + " behind for over a day", more: " · " + names(behind),
 						fix: "Send a message in Claude Code: it updates within 10 minutes. Then run `/reload-plugins`."})
 				}
 			}
@@ -867,6 +893,10 @@ func doctorChecks(hub string) []doctorCheck {
 			k.kind, k.fix = checkFail, "Run `line-lx sync`."
 		}
 		add(k)
+		// line-lx's own skill, which tells the agent how to drive line-lx: a warning, as sync puts it back.
+		if why := agentSkillProblem(agentSkillState(t, hub)); why != "" {
+			add(doctorCheck{id: t.name + "-agent-skill", kind: checkWarn, label: agentName(t.name), text: why, fix: "Run `line-lx sync`."})
+		}
 	}
 	if !found {
 		add(doctorCheck{kind: checkFail, label: "Agents", text: "none found", fix: "Install Codex, pi or Claude Code."})

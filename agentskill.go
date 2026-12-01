@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"path/filepath"
 )
 
@@ -47,26 +48,77 @@ func (t fileTarget) agentSkillDir() string {
 	return filepath.Join(t.dir, bundlePlugin)
 }
 
-// writeAgentSkill writes the skill to a Codex or pi folder, unless it's there already: "added", "updated" or
-// "current", or "skipped" when a folder of its name isn't line-lx's. line-lx only touches its own stamp's folders: one it wrote for another hub holds the same skill, so it
-// is replaced; a folder of that name without line-lx's stamp is left alone, and the write fails.
-func writeAgentSkill(t fileTarget, hub string) (string, error) {
-	r := agentSkillRelease()
+// The state of the skill in a Codex or pi folder, against this line-lx's.
+const (
+	skillCurrent  = "current"
+	skillMissing  = "missing"  // no stamp, and no folder of its name
+	skillNotOurs  = "not-ours" // a folder of its name without line-lx's stamp: the person's own
+	skillOtherHub = "other-hub"
+	skillBehind   = "behind"   // an older line-lx wrote it
+	skillModified = "modified" // its SKILL.md isn't the text line-lx wrote: changed, or gone
+)
+
+// agentSkillState reads the skill in a Codex or pi folder: its stamp, and its SKILL.md against the text.
+func agentSkillState(t fileTarget, hub string) string {
 	st, had := t.stamps()[bundlePlugin]
 	switch {
-	case had && st.Hub == hub && st.VersionID == r.version.ID:
+	case !had && exists(t.agentSkillDir()):
+		return skillNotOurs
+	case !had:
+		return skillMissing
+	case st.Hub != hub:
+		return skillOtherHub
+	case st.VersionID != agentSkillRelease().version.ID:
+		return skillBehind
+	}
+	path := filepath.Join(t.agentSkillDir(), "SKILL.md")
+	if !t.flat {
+		path = filepath.Join(t.agentSkillDir(), agentSkillName, "SKILL.md")
+	}
+	f, err := openRegular(path)
+	if err != nil {
+		return skillModified
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, int64(len(agentSkillText))+1))
+	if err != nil || string(data) != agentSkillText {
+		return skillModified
+	}
+	return skillCurrent
+}
+
+// agentSkillProblem is what doctor says of the skill's state, or "" when there's nothing to say.
+func agentSkillProblem(state string) string {
+	switch state {
+	case skillModified:
+		return "the " + agentSkillName + " skill was changed here"
+	case skillBehind:
+		return "the " + agentSkillName + " skill is from another line-lx"
+	case skillMissing, skillOtherHub:
+		return "the " + agentSkillName + " skill isn't here yet"
+	}
+	return ""
+}
+
+// writeAgentSkill writes the skill to a Codex or pi folder, unless it's there as line-lx wrote it: "added", "updated"
+// (a new text, or one changed here), "current", or "skipped" when a folder of its name isn't line-lx's. line-lx only
+// touches its own stamp's folders: one it wrote for another hub holds the same skill, so it is replaced.
+func writeAgentSkill(t fileTarget, hub string) (string, error) {
+	state := agentSkillState(t, hub)
+	switch state {
+	case skillCurrent:
 		return "current", nil
-	case had && st.Hub != hub:
-		if err := t.remove(bundlePlugin, st); err != nil {
+	case skillNotOurs:
+		return "skipped", nil
+	case skillOtherHub:
+		if err := t.remove(bundlePlugin, t.stamps()[bundlePlugin]); err != nil {
 			return "failed", err
 		}
-	case !had && exists(t.agentSkillDir()):
-		return "skipped", nil // the person's own folder of that name: never touched, and not a failure
 	}
-	if _, err := t.write(hub, r); err != nil {
+	if _, err := t.write(hub, agentSkillRelease()); err != nil {
 		return "failed", err
 	}
-	if had && st.Hub == hub {
+	if state == skillBehind || state == skillModified {
 		return "updated", nil
 	}
 	return "added", nil
