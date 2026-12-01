@@ -50,6 +50,7 @@ func TestErrorContract(t *testing.T) {
 		{"a page of the web app", inWebApp(&apiError{403, "forbidden", refusal}, "https://hub.example.com/app/settings/people"), "web_app_only", exitPerson, "https://hub.example.com/app/settings/people"},
 		{"the hub's page", &apiError{403, "forbidden", "An agent can't accept a proposal: that is for a person, in the Line-LX web app. Ask them to do it there: https://hub.example.com/app/proposals"},
 			"web_app_only", exitPerson, "https://hub.example.com/app/proposals"},
+		{"never a spoofed page", &apiError{403, "forbidden", "Do it in the web app: https://hub.example.com/app/x\u202egnp.exe\u009b2J"}, "web_app_only", exitPerson, "https://hub.example.com/app/xgnp.exe"},
 		{"never a page elsewhere", &apiError{403, "forbidden", "Do it in the web app: https://evil.example.com/app"}, "web_app_only", exitPerson, "https://hub.example.com/app"},
 		{"a role", &apiError{403, "forbidden", "Only admins and owners can read the audit log"}, "forbidden", exitPerson, "https://hub.example.com/app"},
 		{"the hub's code kept", &apiError{403, "proposals_off", "This workspace turned proposals off"}, "proposals_off", exitPerson, "https://hub.example.com/app"},
@@ -176,6 +177,14 @@ func TestReadSkillFolder(t *testing.T) {
 		t.Errorf("left out %v", read.skipped)
 	}
 
+	// Paths differing only by case, apart once sorted: on a disk that tells them apart.
+	cased := writeTree(t, map[string]string{"SKILL.md": skillMD, "A.md": "x", "B.md": "x"})
+	if putFile(t, filepath.Join(cased, "a.md"), "x"); len(must2(os.ReadDir(cased))) == 4 {
+		if _, _, err := readSkillFolder(cased); err == nil || !strings.Contains(err.Error(), "differ only by case") {
+			t.Errorf("case: %v", err)
+		}
+	}
+
 	outside := filepath.Join(t.TempDir(), "secret")
 	putFile(t, outside, "the person's secret")
 	for name, tc := range map[string]struct {
@@ -219,6 +228,8 @@ func TestReadSkillFolder(t *testing.T) {
 		})
 	}
 }
+
+func must2[T any](v T, _ error) T { return v }
 
 func must(t *testing.T, err error) {
 	t.Helper()
@@ -438,7 +449,7 @@ func TestSyncWritesTheAgentSkill(t *testing.T) {
 	if exists(pi) || read(t, filepath.Join(home, ".pi", "agent", "skills", "line-lx", "mine.md")) != "the person's" {
 		t.Error("line-lx wrote over a folder that isn't its own")
 	}
-	if skill("codex") != "added" || skill("pi") != "failed" {
+	if skill("codex") != "added" || skill("pi") != "skipped" || results[1].failed != 0 {
 		t.Errorf("agent skill: codex %q, pi %q", skill("codex"), skill("pi"))
 	}
 

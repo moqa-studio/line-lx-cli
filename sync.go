@@ -148,7 +148,7 @@ func syncTo(api *hubClient, w io.Writer) (results []*agentResult, reportErr, err
 		}
 		stamps := t.stamps()
 		for _, r := range rels {
-			if isBundle(r.name) { // reserved for line-lx's own skill: an older hub's plugin of that name stays out
+			if r.name == bundlePlugin { // line-lx's own skill: an older hub's plugin of that name stays out
 				continue
 			}
 			before, had := stamps[r.name]
@@ -366,6 +366,9 @@ func syncRows(r *agentResult, lines map[string]string, c painter) []string {
 		add(checkRow(c, kind, name, detail...))
 		add(changeRows(r.changes, lines, c))
 		fresh := r.agentSkill == "added" || r.agentSkill == "updated"
+		if r.agentSkill == "skipped" {
+			add(noteRow(c, checkCol, fmt.Sprintf("Left your own %s folder alone, so the %s skill isn't here: move it away to get it.", bundlePlugin, agentSkillName)))
+		}
 		if fresh {
 			add(noteRow(c, checkCol, fmt.Sprintf("Wrote the %s skill: %s knows how to drive line-lx for you.", agentSkillName, name)))
 		}

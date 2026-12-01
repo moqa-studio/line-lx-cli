@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"path/filepath"
 )
 
 // --- The agent's skill: how an agent learns to drive line-lx. ---
@@ -38,8 +39,16 @@ func agentSkillRelease() release {
 	return r
 }
 
+// agentSkillDir is where the skill goes: the folder line-lx owns once it has its stamp.
+func (t fileTarget) agentSkillDir() string {
+	if t.flat {
+		return filepath.Join(t.dir, bundlePlugin+"--"+agentSkillName)
+	}
+	return filepath.Join(t.dir, bundlePlugin)
+}
+
 // writeAgentSkill writes the skill to a Codex or pi folder, unless it's there already: "added", "updated" or
-// "current". line-lx only touches its own stamp's folders: one it wrote for another hub holds the same skill, so it
+// "current", or "skipped" when a folder of its name isn't line-lx's. line-lx only touches its own stamp's folders: one it wrote for another hub holds the same skill, so it
 // is replaced; a folder of that name without line-lx's stamp is left alone, and the write fails.
 func writeAgentSkill(t fileTarget, hub string) (string, error) {
 	r := agentSkillRelease()
@@ -51,6 +60,8 @@ func writeAgentSkill(t fileTarget, hub string) (string, error) {
 		if err := t.remove(bundlePlugin, st); err != nil {
 			return "failed", err
 		}
+	case !had && exists(t.agentSkillDir()):
+		return "skipped", nil // the person's own folder of that name: never touched, and not a failure
 	}
 	if _, err := t.write(hub, r); err != nil {
 		return "failed", err

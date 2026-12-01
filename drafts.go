@@ -154,7 +154,9 @@ func readSkillFolder(dir string) (draftInput, folderRead, error) {
 		if err != nil {
 			return err
 		}
-		read.bytes += len(text)
+		if read.bytes += len(text); read.bytes > maxDraftBody {
+			return &cliError{code: "payload_too_large", message: "The skill is over 2 MB with its files: the hub takes at most 2 MB.", fix: fixes["payload_too_large"], exit: exitFailed}
+		}
 		if isSkill {
 			in.Content = text
 		} else {
@@ -180,17 +182,18 @@ func readSkillFolder(dir string) (draftInput, folderRead, error) {
 	}
 	slices.SortFunc(in.Files, func(a, b skillFile) int { return strings.Compare(a.Path, b.Path) })
 	// What one disk can't hold, and the hub refuses: two paths differing only by case, or a file that is also a folder.
-	keys := map[string]bool{}
+	keys := map[string]string{}
 	for _, f := range in.Files {
-		keys[strings.ToLower(f.Path)] = true
-	}
-	for i, f := range in.Files {
-		if i > 0 && strings.EqualFold(in.Files[i-1].Path, f.Path) {
-			return draftInput{}, read, skillFolderError("%s and %s differ only by case: the hub keeps one file per path.", in.Files[i-1].Path, f.Path)
+		key := strings.ToLower(f.Path)
+		if other, ok := keys[key]; ok {
+			return draftInput{}, read, skillFolderError("%s and %s differ only by case: the hub keeps one file per path.", other, f.Path)
 		}
+		keys[key] = f.Path
+	}
+	for _, f := range in.Files {
 		parts := strings.Split(strings.ToLower(f.Path), "/")
 		for j := 1; j < len(parts); j++ {
-			if keys[strings.Join(parts[:j], "/")] {
+			if _, ok := keys[strings.Join(parts[:j], "/")]; ok {
 				return draftInput{}, read, skillFolderError("%s is a file, so it can't also be the folder of %s.", strings.Join(parts[:j], "/"), f.Path)
 			}
 		}

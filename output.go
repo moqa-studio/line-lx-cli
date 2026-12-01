@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	neturl "net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -123,14 +122,14 @@ func errorOf(err error, hub string) *cliError {
 	case errors.Is(err, errNoAgent):
 		return &cliError{code: "no_agent", message: err.Error(), fix: "The person installs Claude Code, Codex or pi, then runs `line-lx sync`.", say: err.Error(), exit: exitFailed}
 	case errors.As(err, &ae):
-		return hubError(ae, webApp(hub, ""))
+		return hubError(ae, hub, webApp(hub, ""))
 	}
-	return &cliError{code: "failed", message: clean(err.Error()), fix: "Read the message. `line-lx doctor --json` checks the hub and this machine.", say: err.Error(), exit: exitFailed}
+	return &cliError{code: "failed", message: clean(err.Error()), fix: "Read the message. `line-lx doctor --json` checks the hub and this machine.", say: clean(err.Error()), exit: exitFailed}
 }
 
 // hubError is the hub's refusal in the contract's terms: its code kept, and for what only a person can do (a 403 to a
 // token), web_app_only with the web app's link, url.
-func hubError(ae *apiError, url string) *cliError {
+func hubError(ae *apiError, hub, url string) *cliError {
 	code := ae.code
 	if code == "" {
 		code = map[int]string{http.StatusBadRequest: "bad_request", http.StatusForbidden: "forbidden", http.StatusNotFound: "not_found",
@@ -148,7 +147,8 @@ func hubError(ae *apiError, url string) *cliError {
 		e.fix = "Try again later; `line-lx doctor --json` checks the hub."
 	}
 	// The hub names the page where the person does it: its link wins over line-lx's guess, when it is on the hub.
-	if link := strings.TrimRight(hubURL.FindString(ae.message), ".,;)"); link != "" && sameOrigin(link, url) {
+	// Taken from the cleaned message, so it holds no escape sequence or bidi override.
+	if link := strings.TrimRight(hubURL.FindString(e.message), ".,;)"); link != "" && hub != "" && onHub(link, hub) {
 		url = link
 	}
 	switch {
@@ -170,18 +170,12 @@ func hubError(ae *apiError, url string) *cliError {
 // hubURL finds a link in the hub's message.
 var hubURL = regexp.MustCompile(`https?://[^\s"'<>]+`)
 
-// sameOrigin is true when a link is on the origin of another: the hub's.
-func sameOrigin(link, other string) bool {
-	a, errA := neturl.Parse(link)
-	b, errB := neturl.Parse(other)
-	return errA == nil && errB == nil && a.User == nil && a.Scheme == b.Scheme && strings.EqualFold(a.Host, b.Host) && a.Host != ""
-}
-
 // inWebApp gives a refusal the web app's page where the person does it, in place of the web app's home.
 func inWebApp(err error, url string) error {
 	var ae *apiError
 	if errors.As(err, &ae) && ae.status == http.StatusForbidden {
-		return hubError(ae, url)
+		hub, _ := currentHub()
+		return hubError(ae, hub, url)
 	}
 	return err
 }
