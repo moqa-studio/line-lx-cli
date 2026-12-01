@@ -70,6 +70,7 @@ func withJSON(cmd *cobra.Command) *cobra.Command {
 }
 
 func main() {
+	screenWidth = widthOf(os.Stdout)
 	root := &cobra.Command{
 		Use:           "line-lx",
 		Short:         "Put your company's agent plugins on this machine, and use your Line-LX workspace",

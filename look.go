@@ -4,24 +4,61 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
+
+	"golang.org/x/term"
 )
 
 // --- The look: what every command's output for people is made of. ---
 //
-// One header with the line-lx mark, cards with rounded edges, line badges, part chips, check rows, and bars, laid out
-// in 80 columns. The colors are the web app's (front/src/index.css). A color never goes without its glyph or its word,
-// so the output says the same without color. Text that comes from the hub, from `claude` or from files is cleaned
-// (clean) before it gets here.
+// One header with the line-lx mark, headings with a hairline to the edge, line badges, part chips, check rows, and
+// bars, laid out in the terminal's width. The colors are the web app's (front/src/index.css). A color never goes
+// without its glyph or its word, so the output says the same without color. Text that comes from the hub, from
+// `claude` or from files is cleaned (clean) before it gets here.
 
-// screenWidth is the width every screen fits in, with normal data; screenEnd is where right-aligned text ends.
-const (
-	screenWidth = 80
-	screenEnd   = 78
-)
+// screenWidth is the width every screen fits in, with normal data: the terminal's, set once before any output
+// (widthOf). Rows of data take all of it; sentences wrap at proseWidth, so they stay easy to read.
+var screenWidth = 80
+
+// screenEnd is where right-aligned text ends.
+func screenEnd() int { return screenWidth - 2 }
+
+// proseWidth is where sentences wrap: at most 100 columns.
+func proseWidth() int { return min(screenWidth, 100) }
+
+// widthOf is the width of the output to f: the terminal's, else COLUMNS, from 60 (narrower breaks the rows) to 160
+// (wider is too long to read across). It is 80 when f isn't a terminal, so piped output is the same everywhere.
+func widthOf(f *os.File) int {
+	if !charDevice(f) {
+		return 80
+	}
+	w, _, err := term.GetSize(int(f.Fd()))
+	return pickWidth(w, err, os.Getenv("COLUMNS"))
+}
+
+// pickWidth is a terminal's width: size when the terminal tells it, else columns, else 80; kept from 60 to 160.
+func pickWidth(size int, sizeErr error, columns string) int {
+	w := size
+	if sizeErr != nil || w <= 0 {
+		n, err := strconv.Atoi(strings.TrimSpace(columns))
+		if err != nil || n <= 0 {
+			return 80
+		}
+		w = n
+	}
+	return min(160, max(60, w))
+}
+
+// charDevice is true when f is a terminal (or another character device, such as /dev/null).
+func charDevice(f *os.File) bool {
+	info, err := f.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
 
 // rgb is a color of the web app's palette.
 type rgb struct{ r, g, b uint8 }
@@ -101,9 +138,8 @@ const (
 // colorDepth is how a command colors f: not at all when it isn't a terminal or color isn't allowed, in 24-bit
 // when COLORTERM says the terminal has it, else in xterm's 256 colors. Every command decides here.
 func colorDepth(f *os.File) painter {
-	info, err := f.Stat()
 	switch ct := os.Getenv("COLORTERM"); {
-	case err != nil || info.Mode()&os.ModeCharDevice == 0 || !colorAllowed():
+	case !charDevice(f) || !colorAllowed():
 		return noColor
 	case ct == "truecolor" || ct == "24bit":
 		return trueColor
@@ -259,10 +295,10 @@ func flow(segs []seg, width int) [][]seg {
 	return lines
 }
 
-// paragraph is text from column col, wrapped to the screen.
+// paragraph is text from column col, wrapped as sentences are (proseWidth).
 func paragraph(col int, segs ...seg) []string {
 	var out []string
-	for _, l := range flow(segs, screenWidth-col) {
+	for _, l := range flow(segs, proseWidth()-col) {
 		out = append(out, new(row).at(col, l...).String())
 	}
 	return out
@@ -270,8 +306,9 @@ func paragraph(col int, segs ...seg) []string {
 
 // --- The pieces ---
 
-// header is the first line of a screen: the line-lx mark, the title, and on the right, ending at column 78, who or
-// what it's about. writeHeader puts a blank line before it, between the command and its output.
+// header is the first line of a screen: the line-lx mark, the title, and on the right, ending at screenEnd, who or
+// what it's about; on the next line when it doesn't fit after the title, which is never cut. writeHeader puts a blank
+// line before it, between the command and its output.
 func header(c painter, title, right []seg) string {
 	r := new(row).at(2)
 	for _, m := range markColors {
@@ -281,8 +318,12 @@ func header(c painter, title, right []seg) string {
 	if len(title) > 0 {
 		r.add(plain("  ")).add(title...)
 	}
-	if len(right) > 0 {
-		r.right(screenEnd, right...)
+	switch {
+	case len(right) == 0:
+	case r.n+2+segsWidth(right) <= screenEnd():
+		r.right(screenEnd(), right...)
+	default:
+		return r.String() + "\n" + new(row).right(screenEnd(), right...).String()
 	}
 	return r.String()
 }
@@ -290,6 +331,13 @@ func header(c painter, title, right []seg) string {
 func writeHeader(w io.Writer, c painter, title, right []seg) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, header(c, title, right))
+}
+
+// printTo writes lines on w, one each.
+func printTo(w io.Writer, lines []string) {
+	for _, l := range lines {
+		fmt.Fprintln(w, l)
+	}
 }
 
 // printLines writes lines on stdout, one each.
@@ -360,7 +408,7 @@ func (p painter) mark(kind int) seg {
 // checkCol is where a check row's detail starts: after "✓  Claude Code  ".
 const checkCol = 19
 
-// checkRow is one check: its mark, its bold label, and its detail from checkCol, wrapped to the screen.
+// checkRow is one check: its mark, its bold label, and its detail from checkCol, wrapped as sentences are.
 func checkRow(c painter, kind int, label string, detail ...seg) []string {
 	return markedRow(c.mark(kind), c.bold, label, detail...)
 }
@@ -368,7 +416,7 @@ func checkRow(c painter, kind int, label string, detail ...seg) []string {
 func markedRow(mark seg, paint func(string) string, label string, detail ...seg) []string {
 	head := new(row).at(2, mark).at(5, seg{label, paint})
 	col := max(checkCol, head.n+2)
-	lines := flow(detail, screenWidth-col)
+	lines := flow(detail, proseWidth()-col)
 	if len(lines) == 0 {
 		return []string{head.String()}
 	}
@@ -387,53 +435,73 @@ func fixRow(c painter, col int, fix string) []string {
 // noteRow is a dim line of help under a check, at its detail's column.
 func noteRow(c painter, col int, text string) []string { return paragraph(col, seg{text, c.dim}) }
 
-// card is a box with rounded edges: its title and its state in the top border, then its rows.
-type card struct {
-	title string
-	state []seg
-	rows  []*row
+// heading is the head of a part of a screen, from column 2: its bold title, two spaces, its state, then a dim
+// hairline to the edge. A heading marks what's under it without a box, so text copied from it has no border in it.
+// A state too long for the row goes on at its " · ", under its start, and the hairline is left out.
+func heading(c painter, title string, state ...seg) []string {
+	r := new(row).at(2, seg{title, c.bold})
+	if len(state) > 0 {
+		r.add(plain("  "))
+	}
+	rows := dotted(r, r.n, screenEnd(), splitDots(state))
+	last := rows[len(rows)-1]
+	if room := screenEnd() - last.n - 2; len(rows) == 1 && room >= 4 {
+		last.add(plain("  "), seg{strings.Repeat("─", room), c.dim})
+	}
+	return rowStrings(rows)
 }
 
-// cardInner is the narrowest a card's inside is: the card then fills 78 columns.
-const cardInner = 70
-
-// innerWidth is the inside width a card needs: its rows, and its title with its state.
-func (k card) innerWidth() int {
-	n := cols(k.title) + segsWidth(k.state) + 3
-	for _, r := range k.rows {
-		n = max(n, r.n)
-	}
-	return n
-}
-
-// render writes the card with inner columns inside: 2 of margin, the border, 2 of padding each side.
-func (k card) render(w io.Writer, c painter, inner int) {
-	dashes := inner + 6 - 8 - cols(k.title) - segsWidth(k.state)
-	top := new(row).at(2, seg{"╭─ ", c.dim}, seg{k.title, c.bold}, plain(" "), seg{strings.Repeat("─", max(1, dashes)), c.dim}, plain(" "))
-	fmt.Fprintln(w, top.add(k.state...).add(seg{" ─╮", c.dim}).String())
-	side := func(r *row) {
-		fmt.Fprintln(w, "  "+c.dim("│")+"  "+r.String()+strings.Repeat(" ", max(0, inner-r.n))+"  "+c.dim("│"))
-	}
-	side(new(row))
-	for _, r := range k.rows {
-		side(r)
-	}
-	side(new(row))
-	fmt.Fprintln(w, "  "+c.dim("╰"+strings.Repeat("─", inner+4)+"╯"))
-}
-
-// renderCards writes cards one under the other, a blank line apart, all as wide as the widest.
-func renderCards(w io.Writer, c painter, cards []card) {
-	inner := cardInner
-	for _, k := range cards {
-		inner = max(inner, k.innerWidth())
-	}
-	for i, k := range cards {
-		if i > 0 {
-			fmt.Fprintln(w)
+// dotted puts parts after what first holds, " · " between them, painted as the part after it. A part that would end
+// past end starts a new row at column col instead, and one too long for any row is wrapped at its spaces, under col.
+func dotted(first *row, col, end int, parts [][]seg) []*row {
+	rows := []*row{first}
+	for i, p := range parts {
+		r := rows[len(rows)-1]
+		switch {
+		case i > 0 && r.n+3+segsWidth(p) > end:
+			r = new(row).at(col)
+			rows = append(rows, r)
+		case i > 0:
+			r.add(seg{" · ", p[0].paint})
 		}
-		k.render(w, c, inner)
+		if r.n+segsWidth(p) <= end {
+			r.add(p...)
+			continue
+		}
+		for j, l := range flow(p, max(1, end-r.n)) {
+			if j > 0 {
+				r = new(row).at(col)
+				rows = append(rows, r)
+			}
+			r.add(l...)
+		}
 	}
+	return rows
+}
+
+// splitDots splits segs at their " · " into parts, for dotted: each piece keeps its seg's paint.
+func splitDots(segs []seg) [][]seg {
+	var parts [][]seg
+	for _, s := range segs {
+		for i, text := range strings.Split(s.text, " · ") {
+			switch {
+			case i > 0 || len(parts) == 0:
+				parts = append(parts, nil)
+			}
+			if text != "" {
+				parts[len(parts)-1] = append(parts[len(parts)-1], seg{text, s.paint})
+			}
+		}
+	}
+	return slices.DeleteFunc(parts, func(p []seg) bool { return len(p) == 0 })
+}
+
+func rowStrings(rows []*row) []string {
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = r.String()
+	}
+	return out
 }
 
 // eighths draws a bar of n out of most in cells columns at most, to an eighth of a cell: at least an eighth.
@@ -503,7 +571,7 @@ func (s *spinner) draw(frame rune) {
 	s.mu.Unlock()
 	r := new(row).at(2, seg{string(frame), s.c.bold}).at(5, seg{s.label, s.c.bold})
 	if detail != "" {
-		r.at(checkCol, plain(fit(detail, screenWidth-checkCol-1)), seg{"…", s.c.dim})
+		r.at(checkCol, plain(fit(detail, screenEnd()-checkCol-1)), seg{"…", s.c.dim})
 	}
 	fmt.Fprint(s.w, "\r"+r.String()+"\x1b[K")
 }

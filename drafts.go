@@ -755,16 +755,18 @@ func renderProposals(w io.Writer, drafts []draftOut, hidden int, now time.Time, 
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
-		r := new(row).at(2, c.chip("skill")).at(6, seg{d.Name, c.bold}).at(statusCol, statusSeg(d.Status, c))
+		r := new(row).at(2, c.chip("skill")).at(6, seg{d.Name, c.bold}).at(statusCol, statusSeg(d.Status, c)).at(whereCol)
+		var where []seg
 		switch {
 		case d.Plugin == nil:
-			r.at(whereCol, seg{"private · saved " + ago(d.CreatedAt, now), c.dim})
+			where = []seg{{"private · saved " + ago(d.CreatedAt, now), c.dim}}
 		case d.Replaces != nil:
-			r.at(whereCol, seg{"→ ", c.dim}, plain(d.Plugin.Name), seg{" · replaces " + d.Replaces.Name, c.dim})
+			where = []seg{{"→ ", c.dim}, plain(d.Plugin.Name), {" · replaces " + d.Replaces.Name, c.dim}}
 		default:
-			r.at(whereCol, seg{"→ ", c.dim}, plain(d.Plugin.Name), seg{" · new skill", c.dim})
+			where = []seg{{"→ ", c.dim}, plain(d.Plugin.Name), {" · new skill", c.dim}}
 		}
-		fmt.Fprintln(w, r.String())
+		// Where it went, on at its " · " under its start when it's too long for the row.
+		lines(rowStrings(dotted(r, whereCol, screenEnd(), splitDots(where))))
 		if mark, parts := reviewSegs(d.Review, c); len(parts) > 0 {
 			fmt.Fprintln(w, new(row).at(whereCol, append([]seg{mark, plain(" ")}, parts...)...).String())
 		}
@@ -790,7 +792,7 @@ func decisionRows(c painter, d draftOut, col int, now time.Time) []string {
 			text = append(text, seg{":", c.dim}, plain(` "`+strings.ReplaceAll(*d.Decision.Reason, `"`, "'")+`"`))
 		}
 		var out []string
-		for _, l := range flow(text, screenWidth-col) {
+		for _, l := range flow(text, proseWidth()-col) {
 			out = append(out, new(row).at(col, l...).String())
 		}
 		return out
@@ -834,7 +836,7 @@ func runDraftShow(name string) error {
 	now := time.Now()
 	writeHeader(os.Stdout, c, []seg{plain("draft · " + out.Name)}, []seg{statusSeg(out.Status, c)})
 	if out.Plugin == nil {
-		fmt.Println(factRow(c, "status", plain("private"), seg{" · saved " + ago(out.CreatedAt, now), c.dim}).String())
+		printLines(factLines(c, "status", plain("private"), seg{" · saved " + ago(out.CreatedAt, now), c.dim}))
 	} else {
 		what := " · new skill"
 		if out.Replaces != nil {
@@ -843,16 +845,16 @@ func runDraftShow(name string) error {
 		if out.ProposedAt != nil {
 			what += " · " + ago(out.ProposedAt, now)
 		}
-		fmt.Println(factRow(c, "proposed", plain("to "+out.Plugin.Name), seg{what, c.dim}).String())
+		printLines(factLines(c, "proposed", plain("to "+out.Plugin.Name), seg{what, c.dim}))
 	}
 	if out.Decision != nil {
 		by := ""
 		if out.Decision.By != nil {
 			by = " by " + *out.Decision.By
 		}
-		fmt.Println(factRow(c, "decision", statusSeg(out.Status, c), plain(by), seg{", " + ago(out.Decision.At, now), c.dim}).String())
+		printLines(factLines(c, "decision", statusSeg(out.Status, c), plain(by), seg{", " + ago(out.Decision.At, now), c.dim}))
 		if out.Decision.Reason != nil && *out.Decision.Reason != "" {
-			for i, l := range flow([]seg{plain(`"` + strings.ReplaceAll(*out.Decision.Reason, `"`, "'") + `"`)}, screenEnd-18) {
+			for i, l := range flow([]seg{plain(`"` + strings.ReplaceAll(*out.Decision.Reason, `"`, "'") + `"`)}, proseWidth()-2-18) {
 				if i == 0 {
 					fmt.Println(factRow(c, "reason", l...).String())
 				} else {
@@ -862,7 +864,7 @@ func runDraftShow(name string) error {
 		}
 	}
 	if mark, parts := reviewSegs(out.Review, c); len(parts) > 0 {
-		fmt.Println(factRow(c, "review", append([]seg{mark, plain(" ")}, parts...)...).String())
+		printLines(factLines(c, "review", append([]seg{mark, plain(" ")}, parts...)...))
 		printLines(findingRows(c, out.Findings, 20))
 	}
 	printLines(fileRows(c, fileList))

@@ -70,6 +70,11 @@ func factRow(c painter, label string, value ...seg) *row {
 	return new(row).at(6, seg{label, c.dim}).at(18, value...)
 }
 
+// factLines is a fact whose value goes on at its " · ", under its start, when it's too long for the row.
+func factLines(c painter, label string, value ...seg) []string {
+	return rowStrings(dotted(new(row).at(6, seg{label, c.dim}).at(18), 18, screenEnd(), splitDots(value)))
+}
+
 // --- plugins ---
 
 func runPlugins() error {
@@ -114,13 +119,13 @@ func renderPlugins(w io.Writer, plugins []pluginOut, workspace string, now time.
 	}
 	version := func(p pluginOut) string {
 		if p.LatestVersion == nil {
-			return "—"
+			return ""
 		}
 		return "v" + *p.LatestVersion
 	}
 	skills := func(p pluginOut) string {
 		if p.Skills == nil {
-			return "—"
+			return ""
 		}
 		return plural(*p.Skills, "skill")
 	}
@@ -139,17 +144,20 @@ func renderPlugins(w io.Writer, plugins []pluginOut, workspace string, now time.
 		if p.PublishedAt != nil {
 			date = ago(p.PublishedAt, now)
 		}
-		v := plain(version(p))
-		if p.LatestVersion == nil {
-			v.paint = c.dim
+		r := new(row).at(2, c.badge(p.Line, false)).at(7, seg{p.Name, c.bold})
+		if v := version(p); v != "" {
+			r.at(vcol, plain(v))
 		}
-		r := new(row).at(2, c.badge(p.Line, false)).at(7, seg{p.Name, c.bold}).at(vcol, v).at(scol, plain(skills(p)))
-		if p.Maintainer != nil {
-			r.at(mcol, seg{fitWords(*p.Maintainer, max(8, screenEnd-mcol-cols(date)-2)), c.dim})
+		if s := skills(p); s != "" {
+			r.at(scol, plain(s))
 		}
-		fmt.Fprintln(w, r.right(screenEnd, seg{date, c.dim}).String())
+		// The maintainer, when there's room for 8 columns of it before the date.
+		if room := screenEnd() - mcol - cols(date) - 2; p.Maintainer != nil && room >= 8 {
+			r.at(mcol, seg{fitWords(*p.Maintainer, room), c.dim})
+		}
+		fmt.Fprintln(w, r.right(screenEnd(), seg{date, c.dim}).String())
 		if p.Description != "" {
-			fmt.Fprintln(w, new(row).at(7, seg{fitWords(p.Description, screenEnd-7), c.dim}).String())
+			fmt.Fprintln(w, new(row).at(7, seg{fitWords(p.Description, screenEnd()-7), c.dim}).String())
 		}
 	}
 	fmt.Fprintln(w)
@@ -306,7 +314,7 @@ func renderPlugin(w io.Writer, v pluginView, now time.Time, c painter) {
 	p := v.Plugin
 	writeHeader(w, c, []seg{plain(p.Name)}, []seg{c.badge(p.Line, false), {" " + p.Line, c.dim}})
 	if p.LatestVersion != nil {
-		fmt.Fprintln(w, factRow(c, "latest", plain("v"+*p.LatestVersion), seg{" · " + ago(p.PublishedAt, now), c.dim}).String())
+		printTo(w, factLines(c, "latest", plain("v"+*p.LatestVersion), seg{" · " + ago(p.PublishedAt, now), c.dim}))
 	} else {
 		fmt.Fprintln(w, factRow(c, "latest", seg{"not published yet", c.dim}).String())
 	}
@@ -314,7 +322,7 @@ func renderPlugin(w io.Writer, v pluginView, now time.Time, c painter) {
 		fmt.Fprintln(w, factRow(c, "maintainer", plain(*p.Maintainer)).String())
 	}
 	if p.Description != "" {
-		for i, l := range flow([]seg{plain(p.Description)}, screenEnd-18) {
+		for i, l := range flow([]seg{plain(p.Description)}, proseWidth()-2-18) {
 			if i == 0 {
 				fmt.Fprintln(w, factRow(c, "about", l...).String())
 			} else {
@@ -325,54 +333,59 @@ func renderPlugin(w io.Writer, v pluginView, now time.Time, c painter) {
 	fmt.Fprintln(w, factRow(c, "web app", seg{hostOf(p.URL), c.dim}).String())
 	fmt.Fprintln(w)
 
-	inner := cardInner
-	at := 26
+	// The skills, then the versions, each under its heading.
+	end := screenEnd()
+	at := 28
 	for _, s := range v.Skills {
-		at = max(at, 5+cols(s.Name)+2)
+		at = max(at, 7+cols(s.Name)+2)
 	}
-	var rows []*row
+	printTo(w, heading(c, "Skills", seg{plural(len(v.Skills), "skill"), c.dim}))
+	fmt.Fprintln(w)
+	if len(v.Skills) == 0 {
+		fmt.Fprintln(w, new(row).at(2, seg{"No skills yet.", c.dim}).String())
+	}
 	for i, s := range v.Skills {
 		if i > 0 {
-			rows = append(rows, new(row))
+			fmt.Fprintln(w)
 		}
-		r := new(row).at(0, c.chip("skill")).add(plain(" " + s.Name))
-		review := reviewLines(s.Review, c, max(20, inner-at))
+		r := new(row).at(2, c.chip("skill")).add(plain(" " + s.Name))
+		review := reviewLines(s.Review, c, max(20, end-at))
 		if len(review) > 0 {
 			r.at(at, review[0]...)
 		}
-		rows = append(rows, r)
+		fmt.Fprintln(w, r.String())
 		for _, more := range review[min(1, len(review)):] {
-			rows = append(rows, new(row).at(at+2, more...))
+			fmt.Fprintln(w, new(row).at(at+2, more...).String())
 		}
-		for _, l := range flow([]seg{{s.Description, c.dim}}, inner-4) {
-			rows = append(rows, new(row).at(4, l...))
+		for _, l := range paragraph(6, seg{s.Description, c.dim}) {
+			fmt.Fprintln(w, l)
 		}
 	}
-	if len(rows) == 0 {
-		rows = append(rows, new(row).add(seg{"No skills yet.", c.dim}))
-	}
-	skills := card{title: "Skills", state: []seg{{plural(len(v.Skills), "skill"), c.dim}}, rows: rows}
+	fmt.Fprintln(w)
 
-	rows = nil
 	vw := 0
 	for _, ver := range v.Versions {
 		vw = max(vw, cols(ver.Version)+1)
-	}
-	for _, ver := range v.Versions {
-		r := new(row).at(0, seg{"v" + ver.Version, c.bold}).at(vw+3, seg{ago(ver.PublishedAt, now), c.dim})
-		if line := changelogLine(&ver.Changelog); line != "" {
-			r.at(vw+18, plain(fitWords(line, max(10, inner-vw-18))))
-		}
-		rows = append(rows, r)
 	}
 	state := plural(len(v.Versions), "version")
 	if v.more {
 		state = "latest " + strconv.Itoa(len(v.Versions))
 	}
-	if len(rows) == 0 {
-		rows, state = append(rows, new(row).add(seg{"Not published yet: a person publishes it in the web app.", c.dim})), "none"
+	if len(v.Versions) == 0 {
+		state = "none"
 	}
-	renderCards(w, c, []card{skills, {title: "Versions", state: []seg{{state, c.dim}}, rows: rows}})
+	printTo(w, heading(c, "Versions", seg{state, c.dim}))
+	fmt.Fprintln(w)
+	if len(v.Versions) == 0 {
+		fmt.Fprintln(w, new(row).at(2, seg{"Not published yet: a person publishes it in the web app.", c.dim}).String())
+	}
+	for _, ver := range v.Versions {
+		r := new(row).at(2, seg{"v" + ver.Version, c.bold}).at(2+vw+3, seg{ago(ver.PublishedAt, now), c.dim})
+		if line := changelogLine(&ver.Changelog); line != "" {
+			r.at(2+vw+18, plain(fitWords(line, max(10, end-2-vw-18))))
+		}
+		fmt.Fprintln(w, r.String())
+	}
 }
 
 // --- plugin create ---
@@ -505,7 +518,7 @@ func runSkillShow(ref string) error {
 	if editor != nil {
 		edited += " by " + *editor
 	}
-	fmt.Println(factRow(c, "version", where, seg{edited, c.dim}).String())
+	printLines(factLines(c, "version", where, seg{edited, c.dim}))
 	printLines(fileRows(c, files))
 	fmt.Println(factRow(c, "web app", seg{hostOf(out.URL), c.dim}).String())
 	printLines(skillText(c, s.Content))
@@ -539,7 +552,7 @@ func fileRows(c painter, files []fileOut) []string {
 		if i == 0 {
 			r = factRow(c, "files", plain(clean(f.Path)))
 		}
-		out = append(out, r.right(screenEnd, seg{size(len(f.Content)), c.dim}).String())
+		out = append(out, r.right(screenEnd(), seg{size(len(f.Content)), c.dim}).String())
 	}
 	return out
 }
@@ -547,11 +560,11 @@ func fileRows(c painter, files []fileOut) []string {
 // skillText is a SKILL.md for people: its size, then its lines, numbered, a long one wrapped under its number.
 func skillText(c painter, content string) []string {
 	lines := strings.Split(strings.TrimSuffix(content, "\n"), "\n")
-	out := []string{"", new(row).at(2, seg{"SKILL.md", c.bold}).right(screenEnd, seg{plural(len(lines), "line") + " · " + size(len(content)), c.dim}).String(), ""}
+	out := []string{"", new(row).at(2, seg{"SKILL.md", c.bold}).right(screenEnd(), seg{plural(len(lines), "line") + " · " + size(len(content)), c.dim}).String(), ""}
 	for i, line := range lines {
 		text := clean(strings.ReplaceAll(line, "\t", "    "))
 		gutter := fmt.Sprintf("%4d │ ", i+1)
-		for j, part := range chop(text, screenWidth-2-cols(gutter)) {
+		for j, part := range chop(text, proseWidth()-2-cols(gutter)) {
 			if j > 0 {
 				gutter = "     │ "
 			}
@@ -830,7 +843,7 @@ func findingRows(c painter, findings []findingOut, at int) []string {
 		case f.Severity == "critical" || f.Severity == "high" || f.Severity == "medium":
 			sev.paint = c.bold
 		}
-		out = append(out, new(row).at(at, sev).at(title, plain(fitWords(f.Title, screenWidth-title))).String())
+		out = append(out, new(row).at(at, sev).at(title, plain(fitWords(f.Title, screenEnd()-title))).String())
 		var where []string
 		if f.File != nil {
 			loc := *f.File
@@ -890,8 +903,12 @@ func runMembers() error {
 			last = "signed in " + ago(m.LastSignInAt, now)
 		}
 		email := 2 + names + 2 + roles + 2
-		fmt.Println(new(row).at(2, seg{m.Name, c.bold}).at(2+names+2, plain(m.Role)).
-			at(email, seg{fit(m.Email, max(10, screenEnd-email-cols(last)-2)), c.dim}).right(screenEnd, seg{last, c.dim}).String())
+		r := new(row).at(2, seg{m.Name, c.bold}).at(2+names+2, plain(m.Role))
+		// The email, when there's room for 8 columns of it before the last sign-in.
+		if room := screenEnd() - email - cols(last) - 2; room >= 8 {
+			r.at(email, seg{fit(m.Email, room), c.dim})
+		}
+		fmt.Println(r.right(screenEnd(), seg{last, c.dim}).String())
 	}
 	fmt.Println()
 	printLines(paragraph(2, seg{"Invite people and change roles in the web app: " + webApp(api.hub, "/settings/people"), c.dim}))
@@ -963,22 +980,33 @@ func runAudit(limit int, before string) error {
 	if len(entries) == 0 {
 		printLines(paragraph(2, plain("Nothing in the audit log yet.")))
 	}
+	// The details start after the longest action, on its row when they fit before the end, else under the action.
+	const act = 33
+	details := act
 	for _, e := range entries {
-		at := "—"
+		details = max(details, act+cols(bounded(e.Action, 60))+2)
+	}
+	for _, e := range entries {
+		r := new(row)
 		if t := parseTime(&e.CreatedAt); t != nil {
-			at = t.Local().Format("2 Jan 15:04")
+			r.at(2, seg{t.Local().Format("2 Jan 15:04"), c.dim})
 		}
 		who := "someone gone"
 		if e.ActorName != nil {
 			who = bounded(*e.ActorName, 100)
 		}
-		fmt.Println(new(row).at(2, seg{at, c.dim}).at(16, plain(fit(who, 15))).at(33, seg{bounded(e.Action, 60), c.bold}).String())
+		r.at(16, plain(fit(who, 15))).at(act, seg{bounded(e.Action, 60), c.bold})
 		what := auditSummary(e.Details)
 		if v := via(e); v != "web app" {
 			what = strings.TrimPrefix(what+" · via "+v, " · ")
 		}
-		if what != "" {
-			printLines(paragraph(33, seg{what, c.dim}))
+		if what != "" && details+cols(what) <= screenEnd() {
+			r.at(details, seg{what, c.dim})
+			what = ""
+		}
+		fmt.Println(r.String())
+		for _, l := range flow([]seg{{what, c.dim}}, screenEnd()-act) {
+			fmt.Println(new(row).at(act, l...).String())
 		}
 	}
 	if next != nil {
@@ -1162,7 +1190,7 @@ func healthRows(c painter, p healthPerson, col int) []string {
 // markedRowAt is a check row whose detail starts at col, so the rows of people with long names line up.
 func markedRowAt(mark seg, paint func(string) string, label string, col int, detail ...seg) []string {
 	head := new(row).at(2, mark).at(5, seg{label, paint})
-	lines := flow(detail, screenWidth-col)
+	lines := flow(detail, proseWidth()-col)
 	if len(lines) == 0 {
 		return []string{head.String()}
 	}
@@ -1250,7 +1278,7 @@ func runUnused() error {
 			fmt.Println()
 		}
 		fmt.Println(new(row).at(2, c.chip("skill")).add(plain(" "), seg{s.Plugin, c.bold}, seg{" / ", c.dim}, seg{s.Skill, c.bold}).
-			right(screenEnd, seg{"since " + ago(s.PublishedSince, now), c.dim}).String())
+			right(screenEnd(), seg{"since " + ago(s.PublishedSince, now), c.dim}).String())
 		if len(s.DescriptionWarnings) == 0 {
 			fmt.Println(new(row).at(6, seg{"No warning on its description.", c.dim}).String())
 		}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -18,7 +19,7 @@ var sgr = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
 // inColor renders a screen at every depth, and checks a color only adds to what the text says: without its escape
 // sequences, the colored output is the plain one, but for the badges, " 1 " on the line's color for "(1)". Every line
-// fits in 80 columns. It returns the plain output.
+// fits in the screen's width. It returns the plain output.
 func inColor(t *testing.T, render func(w io.Writer, c painter)) string {
 	t.Helper()
 	var bare strings.Builder
@@ -51,71 +52,62 @@ const statusGolden = `
   ▌▌▌ line-lx  Dev                                          signed in as Robin
       hub  HUB
 
-  ━───────  2 of 11 up to date · 3 behind · 5 not installed · 1 not in the hub
+  2 of 11 up to date · 3 behind · 5 not installed · 1 not in the hub  ━───────
 
-  ╭─ Claude Code ─────────────────────────────── connected · fetched 2h ago ─╮
-  │                                                                          │
-  │  (1)  notes      v1.2.0                    up to date         yesterday  │
-  │        ●  summary                          ! To review · 1 medium        │
-  │        ●  jot                              ✓ No findings                 │
-  │                                                                          │
-  │  (2)  tools      v1.0.0 → v1.1.0           behind           10 Nov 2026  │
-  │        ●  lint                             · Low notes · no secret scan  │
-  │                                              1 critical                  │
-  │                                                                          │
-  │  (3)  extra      —                         not installed              —  │
-  │        ●  help                             ✗ Flagged · Cisco in part     │
-  │                                              1 high                      │
-  │                                                                          │
-  │   ◎   line-lx    13cd9935af1d              behind           12 Nov 2026  │
-  │        ▲  PostToolUse                      runs line-lx report-usage     │
-  │        ▲  PostToolUseFailure               runs line-lx report-usage     │
-  │                                                                          │
-  │  Run ` + "`" + `line-lx sync` + "`" + `, or start Claude Code, to install what's missing.    │
-  │                                                                          │
-  ╰──────────────────────────────────────────────────────────────────────────╯
+  Claude Code  connected · fetched 2h ago  ───────────────────────────────────
 
-  ╭─ Codex ───────────────────────────────────────── set up · synced 2d ago ─╮
-  │                                                                          │
-  │  (1)  notes      v1.1.0 → v1.2.0           behind                2d ago  │
-  │        ●  jot                              ✓ No findings                 │
-  │                                                                          │
-  │  (2)  tools      —                         not installed              —  │
-  │        ●  lint                             · Low notes · no secret scan  │
-  │                                              1 critical                  │
-  │                                                                          │
-  │  (3)  extra      —                         not installed              —  │
-  │        ●  help                             ✗ Flagged · Cisco in part     │
-  │                                              1 high                      │
-  │                                                                          │
-  │       old-notes  v2.0.0                    not in the hub    1 Sep 2026  │
-  │        ●  gone                                                           │
-  │                                                                          │
-  │  Run ` + "`" + `line-lx sync` + "`" + ` to catch up with the hub.                            │
-  │                                                                          │
-  ╰──────────────────────────────────────────────────────────────────────────╯
+  (1)  notes      v1.2.0                    up to date               yesterday
+        ●  summary                          ! To review · 1 medium
+        ●  jot
 
-  ╭─ pi ──────────────────────────────────────────── set up · synced 2m ago ─╮
-  │                                                                          │
-  │  (1)  notes      v1.2.0                    up to date            2m ago  │
-  │        ●  summary                          ! To review · 1 medium        │
-  │        ●  jot                              ✓ No findings                 │
-  │                                                                          │
-  │  (2)  tools      —                         not installed              —  │
-  │        ●  lint                             · Low notes · no secret scan  │
-  │                                              1 critical                  │
-  │                                                                          │
-  │  (3)  extra      —                         not installed              —  │
-  │        ●  help                             ✗ Flagged · Cisco in part     │
-  │                                              1 high                      │
-  │                                                                          │
-  │       theirs     v3.0.0                    other hub             1h ago  │
-  │           from https://other.example.com                                 │
-  │        ●  help-with-everything-they-offer                                │
-  │                                                                          │
-  │  Run ` + "`" + `line-lx sync` + "`" + ` to catch up with the hub.                            │
-  │                                                                          │
-  ╰──────────────────────────────────────────────────────────────────────────╯
+  (2)  tools      v1.0.0 → v1.1.0           behind                 10 Nov 2026
+        ●  lint                             · Low notes · no secret scan
+                                              1 critical
+
+  (3)  extra                                not installed
+        ●  help                             ✗ Flagged · Cisco in part · 1 high
+
+   ◎   line-lx    13cd9935af1d              behind                 12 Nov 2026
+        ▲  PostToolUse                      runs line-lx report-usage
+        ▲  PostToolUseFailure               runs line-lx report-usage
+
+       Run ` + "`" + `line-lx sync` + "`" + `, or start Claude Code, to install what's missing.
+
+  Codex  set up · synced 2d ago  ─────────────────────────────────────────────
+
+  (1)  notes      v1.1.0 → v1.2.0           behind                      2d ago
+        ●  jot
+
+  (2)  tools                                not installed
+        ●  lint                             · Low notes · no secret scan
+                                              1 critical
+
+  (3)  extra                                not installed
+        ●  help                             ✗ Flagged · Cisco in part · 1 high
+
+       old-notes  v2.0.0                    not in the hub          1 Sep 2026
+        ●  gone
+
+       Run ` + "`" + `line-lx sync` + "`" + ` to catch up with the hub.
+
+  pi  set up · synced 2m ago  ────────────────────────────────────────────────
+
+  (1)  notes      v1.2.0                    up to date                  2m ago
+        ●  summary                          ! To review · 1 medium
+        ●  jot
+
+  (2)  tools                                not installed
+        ●  lint                             · Low notes · no secret scan
+                                              1 critical
+
+  (3)  extra                                not installed
+        ●  help                             ✗ Flagged · Cisco in part · 1 high
+
+       theirs     v3.0.0                    other hub                   1h ago
+           from https://other.example.com
+        ●  help-with-everything-they-offer
+
+       Run ` + "`" + `line-lx sync` + "`" + ` to catch up with the hub.
 `
 
 // TestStatusGolden reads the fixture machine (Claude Code's records, line-lx's stamps), puts it side by side with the
@@ -127,6 +119,162 @@ func TestStatusGolden(t *testing.T) {
 	r := buildStatus(hub, fetchHubView(hub))
 	got := inColor(t, func(w io.Writer, c painter) { renderStatus(w, r, statusNow, c) })
 	golden(t, "status", got, strings.ReplaceAll(statusGolden, "HUB", hub))
+}
+
+// atWidth renders at a terminal's width for the rest of the test.
+func atWidth(t *testing.T, width int) {
+	t.Helper()
+	was := screenWidth
+	screenWidth = width
+	t.Cleanup(func() { screenWidth = was })
+}
+
+// TestScreenWidth: a terminal gives its width, else COLUMNS, kept from 60 to 160; anything but a terminal gets 80,
+// whatever COLUMNS says, so piped output doesn't change from one machine to the next.
+func TestScreenWidth(t *testing.T) {
+	noSize := errors.New("not a terminal")
+	for _, c := range []struct {
+		size    int
+		err     error
+		columns string
+		want    int
+	}{
+		{120, nil, "", 120},
+		{120, nil, "90", 120}, // the terminal's own width wins
+		{200, nil, "", 160},
+		{40, nil, "", 60},
+		{0, noSize, "132", 132},
+		{0, nil, " 100 ", 100},
+		{0, noSize, "", 80},
+		{0, noSize, "wide", 80},
+		{0, noSize, "-5", 80},
+		{0, noSize, "20", 60},
+	} {
+		if got := pickWidth(c.size, c.err, c.columns); got != c.want {
+			t.Errorf("pickWidth(%d, %v, %q) = %d, want %d", c.size, c.err, c.columns, got, c.want)
+		}
+	}
+	t.Setenv("COLUMNS", "132")
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	if got := widthOf(w); got != 80 {
+		t.Errorf("a pipe is %d columns wide, want 80", got)
+	}
+}
+
+// TestStatusWide: in a wide terminal, status draws no box, right-aligned text ends at the screen's end, and the
+// headings' hairlines reach it.
+func TestStatusWide(t *testing.T) {
+	h := newStatusHub(t)
+	statusMachine(t, h.URL)
+	hub, _ := checkHub(h.URL)
+	r := buildStatus(hub, fetchHubView(hub))
+	atWidth(t, 120)
+	out := inColor(t, func(w io.Writer, c painter) { renderStatus(w, r, statusNow, c) })
+	if strings.ContainsAny(out, "╭╮│╰╯") {
+		t.Errorf("a box in status:\n%s", out)
+	}
+	ends := 0
+	for _, line := range strings.Split(out, "\n") {
+		for _, end := range []string{"signed in as Robin", "yesterday", "10 Nov 2026", "2d ago", "──"} {
+			if strings.HasSuffix(line, end) {
+				ends++
+				if n := cols(line); n != 118 {
+					t.Errorf("%q ends at column %d, want 118", line, n)
+				}
+			}
+		}
+	}
+	if ends < 8 {
+		t.Errorf("only %d lines end at the edge:\n%s", ends, out)
+	}
+}
+
+// TestNarrowScreen: at 60 columns, with long names and every count, no row of status or plugins goes past the
+// screen, and the dates still end at its end.
+func TestNarrowScreen(t *testing.T) {
+	atWidth(t, 60)
+	at := func(d time.Duration) *time.Time { x := statusNow.Add(-d); return &x }
+	ask := &statusReview{Status: "done", Label: "To review · no AI judge", Tone: "attention", Counts: reviewCounts{Medium: 2}}
+	r := statusReport{Hub: "https://hub.example.com", HubStatus: hubOK, Workspace: &statusWorkspace{Name: "Acme Corporation"}, person: "Robin Champsaur",
+		Agents: []statusAgent{
+			{Target: claudeTarget, Found: true, Connected: true, Marketplace: &statusMarketplace{Name: "metro-acme"}, Plugins: []statusPlugin{
+				{Name: "posthog-dev-kit", Line: ptr("sales"), Version: ptr("1.3.0"), LatestVersion: ptr("1.3.0"), State: pluginUpToDate, UpdatedAt: at(10 * 24 * time.Hour),
+					Skills: []statusSkill{{Name: "posthog-project-setup-and-read", Review: ask}, {Name: "board-apple-ads", Review: ask}}},
+				{Name: "moqa-kit", Line: ptr("engineering"), Version: ptr("1.0.0"), LatestVersion: ptr("1.10.0"), State: pluginBehind, UpdatedAt: at(10 * 24 * time.Hour)},
+				{Name: "line-lx", Bundle: true, Version: ptr("13cd9935af1d"), State: pluginInstalled, UpdatedAt: at(30 * time.Hour),
+					Hooks: []statusHook{{"SessionStart", "line-lx notice"}}},
+			}},
+			{Target: "codex", Found: true, Connected: true, Plugins: []statusPlugin{
+				{Name: "ios-dev-kit", Line: ptr("product"), LatestVersion: ptr("2.0.0"), State: pluginMissing},
+				{Name: "old-notes", Version: ptr("2.0.0"), State: pluginNotInHub, UpdatedAt: at(time.Minute / 2)},
+			}},
+		}}
+	plugins := []pluginOut{
+		{Name: "posthog-dev-kit", Line: "sales", LatestVersion: ptr("1.3.0"), PublishedAt: at(10 * 24 * time.Hour), Maintainer: ptr("Robin Champsaur"), Skills: ptr(3),
+			Description: "Dashboards and project standards for PostHog, read and set up"},
+		{Name: "ios-dev-kit", Line: "product", Maintainer: ptr("Augustin Abele"), Skills: ptr(0)},
+	}
+	out := inColor(t, func(w io.Writer, c painter) {
+		renderStatus(w, r, statusNow, c)
+		renderPlugins(w, plugins, "Acme Corporation", statusNow, c)
+	})
+	for _, want := range []string{"1 behind", "1 not installed", "1 not in the hub", "not fetched yet", "posthog-project-setup-and-read", "! To review"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q isn't in the output:\n%s", want, out)
+		}
+	}
+	dates := 0
+	for _, line := range strings.Split(out, "\n") {
+		for _, date := range []string{"9 Nov 2026", "yesterday", "just now", "signed in as Robin Champsaur", "not published"} {
+			if strings.HasSuffix(line, date) {
+				dates++
+				if n := cols(line); n != 58 {
+					t.Errorf("%q ends at column %d, want 58", line, n)
+				}
+			}
+		}
+	}
+	if dates < 6 {
+		t.Errorf("only %d dates at the end:\n%s", dates, out)
+	}
+}
+
+// TestStatusShowsReviewsThatAsk: status shows a review only when it asks something of a person; a clean one, or one
+// with info notes only, shows in `reviews`, not in status.
+func TestStatusShowsReviewsThatAsk(t *testing.T) {
+	info := &statusReview{Status: "done", Label: "Static: 1 info note", Tone: "neutral"}
+	for _, c := range []struct {
+		review *statusReview
+		shown  bool
+	}{
+		{info, false},
+		{&statusReview{Status: "done", Label: "No findings", Tone: "ok"}, false},
+		{&statusReview{Status: "done", Label: "1 info note", Tone: "ok"}, false},
+		{&statusReview{Status: "done", Label: "To review", Tone: "attention", Counts: reviewCounts{Medium: 1}}, true},
+		{&statusReview{Status: "done", Label: "Flagged", Tone: "danger"}, true},
+		{&statusReview{Status: "done", Label: "Low notes", Tone: "neutral", Counts: reviewCounts{Low: 2}}, true},
+		{&statusReview{Status: "done", Label: "No findings · no AI judge", Tone: "neutral"}, true},
+		{&statusReview{Status: "pending", Label: "Reviewing", Tone: "neutral"}, true},
+		{&statusReview{Status: "failed", Label: "Review didn’t run", Tone: "neutral"}, true},
+	} {
+		r := statusReport{Hub: "https://hub.example.com", HubStatus: hubOK, Agents: []statusAgent{{Target: "codex", Found: true, Connected: true,
+			Plugins: []statusPlugin{{Name: "notes", Version: ptr("1.0.0"), State: pluginUpToDate, Skills: []statusSkill{{Name: "jot", Review: c.review}}}}}}}
+		var b strings.Builder
+		renderStatus(&b, r, statusNow, noColor)
+		if got := strings.Contains(b.String(), c.review.Label); got != c.shown {
+			t.Errorf("%q in status: %v, want %v:\n%s", c.review.Label, got, c.shown, b.String())
+		}
+	}
+	var b strings.Builder
+	renderReviews(&b, "notes", latestVersion{Version: "1.0.0"}, []reviewOut{{Skill: "jot", Status: "done", Label: info.Label, Tone: info.Tone}}, false, statusNow, noColor)
+	if !strings.Contains(b.String(), "· Static: 1 info note") {
+		t.Errorf("reviews:\n%s", b.String())
+	}
 }
 
 const usageGolden = `

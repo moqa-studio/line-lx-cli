@@ -719,9 +719,10 @@ func buildStatus(hub string, hv hubView) statusReport {
 
 // --- For people ---
 //
-// One card per agent found here: each plugin with its line's badge, its version, its state and its last update, then
-// its skills, each with its security review, and its hooks. Above the cards, how much is up to date, counted per plugin
-// and agent; under them, the agents that aren't here. Descriptions and hook commands stay in --json.
+// A heading per agent found here, then each plugin with its line's badge, its version, its state and its last update,
+// then its skills, each with its security review when it asks something of a person, and its hooks. Above the agents,
+// how much is up to date, counted per plugin and agent; under them, the agents that aren't here. Descriptions and hook
+// commands stay in --json.
 
 // ago is a time for people, as the web app says it: "just now", "5m ago", "2h ago", "yesterday", "3d ago",
 // then the date. "—" when unknown.
@@ -789,34 +790,47 @@ func stateSeg(p statusPlugin, c painter) seg {
 
 // versionSegs is the version here, with the hub's newer one in bold when it's behind: "v1.0.0 → v1.1.0". The
 // bundle's is a hash, without the v, and alone when it's behind: the hub's hash tells a person nothing (it's in
-// --json). "—" when it isn't here.
+// --json). Nothing when it isn't here or isn't known.
 func versionSegs(p statusPlugin, c painter) []seg {
-	v := func(s *string) string {
-		switch {
-		case s == nil:
-			return "—"
-		case p.Bundle:
-			return *s
-		}
-		return "v" + *s
+	if p.State == pluginMissing || p.Version == nil {
+		return nil
+	}
+	v := "v" + *p.Version
+	if p.Bundle {
+		v = *p.Version
 	}
 	switch {
-	case p.State == pluginMissing:
-		return []seg{{"—", c.dim}}
 	case p.State == pluginBehind && p.Bundle:
-		return []seg{plain(v(p.Version))}
+		return []seg{plain(v)}
+	case p.State == pluginBehind && p.LatestVersion != nil:
+		return []seg{plain(v), {" → ", c.dim}, {"v" + *p.LatestVersion, c.bold}}
 	case p.State == pluginBehind:
-		return []seg{plain(v(p.Version)), {" → ", c.dim}, {v(p.LatestVersion), c.bold}}
+		return []seg{plain(v)}
 	}
-	return []seg{{v(p.Version), c.dim}}
+	return []seg{{v, c.dim}}
 }
 
-// dateOf is a plugin's last update: this machine's, else the hub's.
+// dateOf is a plugin's last update: this machine's, else the hub's; "" when it isn't here or isn't known.
 func dateOf(p statusPlugin, now time.Time) string {
-	if p.State == pluginMissing {
-		return "—"
+	t := firstOf(p.UpdatedAt, p.LastDeliveredAt)
+	if p.State == pluginMissing || t == nil {
+		return ""
 	}
-	return ago(firstOf(p.UpdatedAt, p.LastDeliveredAt), now)
+	return ago(t, now)
+}
+
+// reviewAsks is true when a skill's review asks something of a person, so status shows it: it flagged something or
+// wants a look, found notes above info, is still running or didn't run, or some of its checks didn't run. A clean
+// review, or one with info notes only, asks nothing: `line-lx reviews` shows it.
+func reviewAsks(r *statusReview) bool {
+	switch {
+	case r == nil:
+		return false
+	case r.Tone == "attention" || r.Tone == "danger" || r.Status != "done":
+		return true
+	}
+	n := r.Counts
+	return n.Critical+n.High+n.Medium+n.Low > 0 || strings.Contains(r.Label, " · ")
 }
 
 // reviewParts is a skill's security review, in parts: the web app's label as it is, split at its " · ", then the
@@ -893,40 +907,39 @@ func countPlugins(r statusReport) tally {
 	return t
 }
 
-// progressRow is how much is up to date: a line of 26 cells, green for the part up to date, then the counts. The line
-// gets shorter when the counts need the room.
-func progressRow(t tally, c painter) string {
-	count := []seg{{fmt.Sprintf("%d of %d", t.upToDate, t.total()), c.bold}, plain(" up to date")}
-	var rest []string
+// progressRow is how much is up to date: the counts, then a line to the edge, green for the part up to date. Counts
+// too long for one row go on at their " · ", and the line is left out, as it is when it has less than 4 columns.
+func progressRow(t tally, c painter) []string {
+	parts := [][]seg{{{fmt.Sprintf("%d of %d", t.upToDate, t.total()), c.bold}, plain(" up to date")}}
 	for _, part := range []struct {
 		n    int
 		word string
 	}{{t.behind, "behind"}, {t.missing, "not installed"}, {t.gone, "not in the hub"}} {
 		if part.n > 0 {
-			rest = append(rest, fmt.Sprintf("%d %s", part.n, part.word))
+			parts = append(parts, []seg{{fmt.Sprintf("%d %s", part.n, part.word), c.dim}})
 		}
 	}
-	if len(rest) > 0 {
-		count = append(count, seg{" · " + strings.Join(rest, " · "), c.dim})
+	rows := dotted(new(row).at(2), 2, screenEnd(), parts)
+	r := rows[len(rows)-1]
+	if cells := screenEnd() - r.n - 2; len(rows) == 1 && cells >= 4 {
+		done := int(float64(t.upToDate)/float64(t.total())*float64(cells) + 0.5)
+		r.add(plain("  "), seg{strings.Repeat("━", done), c.green}, seg{strings.Repeat("─", cells-done), c.dim})
 	}
-	cells := min(26, max(8, screenEnd-2-2-segsWidth(count)))
-	done := int(float64(t.upToDate)/float64(t.total())*float64(cells) + 0.5)
-	return new(row).at(2, seg{strings.Repeat("━", done), c.green}, seg{strings.Repeat("─", cells-done), c.dim}, plain("  ")).
-		add(count...).String()
+	return rowStrings(rows)
 }
 
-// statusLayout is where each column starts inside the cards, the same in every card: the badge, the plugin's name,
-// its version, its parts (skills and hooks), its state, and the inside's width, where the last update ends. Names and
-// versions are never cut: a long one moves the columns after it, and widens the cards.
+// statusLayout is where each column starts, the same under every agent: the plugin's name (after its badge), its
+// version, its parts (skills and hooks), and its state; its last update ends at the screen's end. Names and versions
+// are never cut: a long one moves the columns after it.
 type statusLayout struct {
-	badges                            bool // the hub gave the lines: without it, the badge column is left out
-	name, version, part, state, inner int
+	badges                     bool // the hub gave the lines: without it, the badge column is left out
+	name, version, part, state int
 }
 
 func layoutStatus(r statusReport, now time.Time) statusLayout {
-	l := statusLayout{badges: r.HubStatus == hubOK}
+	l := statusLayout{badges: r.HubStatus == hubOK, name: 2}
 	if l.badges {
-		l.name = 5
+		l.name = 7
 	}
 	l.part = l.name + 4
 	var names, versions, parts, states, dates int
@@ -947,38 +960,22 @@ func layoutStatus(r statusReport, now time.Time) statusLayout {
 		}
 	}
 	l.version = l.name + names + 2
-	// The states, and the parts' reviews under them, line up after the versions and the parts' names, unless an
-	// unusually long version would push them out of 80 columns: then that row's state alone moves. A long name moves
-	// them all, and widens the cards.
-	l.state = max(l.name+35, min(l.version+versions+3, cardInner-states-2-dates), l.part+parts+2)
-	l.inner = cardInner
-	for _, a := range r.Agents {
-		if !a.Found {
-			continue
-		}
-		l.inner = max(l.inner, cols(agentName(a.Target))+segsWidth(agentState(a, now, noColor))+3)
-		for _, p := range a.Plugins {
-			l.inner = max(l.inner, l.stateAt(p)+cols(stateSeg(p, noColor).text)+2+cols(dateOf(p, now)))
-			// A review breaks at its " · " to stay inside: only a part too long for any line widens the cards.
-			for _, s := range p.Skills {
-				if s.Review != nil {
-					_, review := reviewParts(s.Review, noColor)
-					for _, part := range review {
-						l.inner = max(l.inner, l.state+2+cols(part.text))
-					}
-				}
-			}
-		}
-	}
+	// The states, and the parts' reviews under them, line up after the versions and the parts' names, as far right as
+	// the states and the dates still fit before the screen's end. A version longer than that moves its row's state
+	// alone; a part's name longer than that puts its review or its command on the next row.
+	l.state = max(l.version, min(max(l.name+30, l.version+versions+3, l.part+parts+2), screenEnd()-states-2-dates))
 	return l
 }
 
 // stateAt is where a plugin's state starts: in the state column, or three columns after a version too long for it.
 func (l statusLayout) stateAt(p statusPlugin) int {
-	return max(l.state, l.version+segsWidth(versionSegs(p, noColor))+3)
+	if v := versionSegs(p, noColor); len(v) > 0 {
+		return max(l.state, l.version+segsWidth(v)+3)
+	}
+	return l.state
 }
 
-// agentState is how an agent is connected, for its card's top border.
+// agentState is how an agent is connected, for its heading: its state, then the rest dim.
 func agentState(a statusAgent, now time.Time, c painter) []seg {
 	switch {
 	case a.Target == claudeTarget && a.Connected:
@@ -986,15 +983,15 @@ func agentState(a statusAgent, now time.Time, c painter) []seg {
 		// This machine's time when Claude Code recorded one, else the hub's.
 		switch fetched := firstOf(a.Marketplace.FetchedAt, a.Marketplace.HubFetchedAt); {
 		case !a.Marketplace.Fetched:
-			out = append(out, plain(" · not fetched yet: start Claude Code"))
+			out = append(out, seg{" · not fetched yet: start Claude Code", c.dim})
 		case fetched != nil:
-			out = append(out, plain(" · fetched "+ago(fetched, now)))
+			out = append(out, seg{" · fetched " + ago(fetched, now), c.dim})
 		}
 		return out
 	case a.Target == claudeTarget && a.Problem != "":
 		return []seg{{"not connected", c.dim}}
 	case a.Target == claudeTarget:
-		return []seg{{"not connected", c.dim}, plain(" · run `line-lx sync`")}
+		return []seg{{"not connected", c.dim}, {" · run `line-lx sync`", c.dim}}
 	case a.Connected:
 		var last *time.Time
 		for _, p := range a.Plugins {
@@ -1004,21 +1001,22 @@ func agentState(a statusAgent, now time.Time, c painter) []seg {
 		}
 		out := []seg{{"set up", c.green}}
 		if last != nil {
-			out = append(out, plain(" · synced "+ago(last, now)))
+			out = append(out, seg{" · synced " + ago(last, now), c.dim})
 		}
 		return out
 	}
-	return []seg{{"not set up", c.dim}, plain(" · run `line-lx sync`")}
+	return []seg{{"not set up", c.dim}, {" · run `line-lx sync`", c.dim}}
 }
 
-// agentCard is an agent's card: each plugin, a blank line apart, with its skills and hooks under its name, then what's
-// wrong with the connection and what to run to catch up with the hub.
-func agentCard(a statusAgent, l statusLayout, now time.Time, c painter) card {
-	k := card{title: agentName(a.Target), state: agentState(a, now, c)}
+// agentRows are an agent's heading, then each plugin, a blank line apart, with its skills and hooks under its name,
+// then what's wrong with the connection and what to run to catch up with the hub.
+func agentRows(a statusAgent, l statusLayout, now time.Time, c painter) []string {
+	out := append(heading(c, agentName(a.Target), agentState(a, now, c)...), "")
+	end := screenEnd()
 	var missing, behind, gone int
 	for i, p := range a.Plugins {
 		if i > 0 {
-			k.rows = append(k.rows, new(row))
+			out = append(out, "")
 		}
 		head := new(row)
 		if l.badges {
@@ -1026,27 +1024,49 @@ func agentCard(a statusAgent, l statusLayout, now time.Time, c painter) card {
 			if p.Line != nil {
 				line = *p.Line
 			}
-			head.at(0, c.badge(line, p.Bundle))
+			head.at(2, c.badge(line, p.Bundle))
 		}
-		head.at(l.name, seg{p.Name, c.bold}).at(l.version, versionSegs(p, c)...).at(l.stateAt(p), stateSeg(p, c))
-		k.rows = append(k.rows, head.right(l.inner, seg{dateOf(p, now), c.dim}))
+		head.at(l.name, seg{p.Name, c.bold})
+		if v := versionSegs(p, c); len(v) > 0 {
+			head.at(l.version, v...)
+		}
+		head.at(l.stateAt(p), stateSeg(p, c))
+		date := dateOf(p, now)
+		if date != "" && head.n+2+cols(date) <= end {
+			head.right(end, seg{date, c.dim})
+			date = ""
+		}
+		out = append(out, head.String())
+		if date != "" { // after a version too long for its row
+			out = append(out, new(row).right(end, seg{date, c.dim}).String())
+		}
 		if p.From != "" {
-			k.rows = append(k.rows, new(row).at(l.part, seg{fit("from "+p.From, l.inner-l.part), c.dim}))
+			out = append(out, new(row).at(l.part, seg{fit("from "+p.From, end-l.part), c.dim}).String())
+		}
+		// A part's review or command, at the state column: on the next row when its name reaches it.
+		part := func(kind, name string, detail ...seg) {
+			r := new(row).at(l.name, c.chip(kind)).add(plain(" " + name))
+			if len(detail) > 0 && r.n+2 > l.state {
+				out = append(out, r.String())
+				r = new(row)
+			}
+			if len(detail) > 0 {
+				r.at(l.state, detail...)
+			}
+			out = append(out, r.String())
 		}
 		for _, s := range p.Skills {
-			r := new(row).at(l.name, c.chip("skill")).add(plain(" " + s.Name))
-			review := reviewLines(s.Review, c, l.inner-l.state)
-			if len(review) > 0 {
-				r.at(l.state, review[0]...)
+			var review [][]seg
+			if reviewAsks(s.Review) {
+				review = reviewLines(s.Review, c, end-l.state)
 			}
-			k.rows = append(k.rows, r)
+			part("skill", s.Name, slices.Concat(review[:min(1, len(review))]...)...)
 			for _, more := range review[min(1, len(review)):] {
-				k.rows = append(k.rows, new(row).at(l.state+2, more...))
+				out = append(out, new(row).at(l.state+2, more...).String())
 			}
 		}
 		for _, h := range p.Hooks {
-			k.rows = append(k.rows, new(row).at(l.name, c.chip("hook")).add(plain(" "+h.Event)).
-				at(l.state, seg{fitWords(hookRuns(h.Command), l.inner-l.state), c.dim}))
+			part("hook", h.Event, seg{fitWords(hookRuns(h.Command), end-l.state), c.dim})
 		}
 		switch p.State {
 		case pluginMissing:
@@ -1073,18 +1093,16 @@ func agentCard(a statusAgent, l statusLayout, now time.Time, c painter) card {
 		notes = append(notes, []seg{{"Claude Code catches up with the hub by itself, in its next session.", c.dim}})
 	}
 	if len(notes) > 0 && len(a.Plugins) > 0 {
-		k.rows = append(k.rows, new(row))
+		out = append(out, "")
 	}
 	for _, n := range notes {
-		for _, line := range flow(n, l.inner) {
-			k.rows = append(k.rows, new(row).add(line...))
-		}
+		out = append(out, paragraph(l.name, n...)...)
 	}
-	return k
+	return out
 }
 
 // renderStatus writes the report for people: the workspace, who is signed in and the hub, how much is up to date,
-// then a card per agent here, and the agents that aren't.
+// then each agent here under its heading, and the agents that aren't.
 func renderStatus(w io.Writer, r statusReport, now time.Time, c painter) {
 	var title, right []seg
 	if r.Workspace != nil {
@@ -1112,22 +1130,22 @@ func renderStatus(w io.Writer, r statusReport, now time.Time, c painter) {
 	}
 	if t := countPlugins(r); r.HubStatus == hubOK && t.total() > 0 {
 		fmt.Fprintln(w)
-		fmt.Fprintln(w, progressRow(t, c))
+		printTo(w, progressRow(t, c))
 	}
 
 	l := layoutStatus(r, now)
-	var cards []card
+	found := false
 	var away []statusAgent
 	for _, a := range r.Agents {
-		if a.Found {
-			cards = append(cards, agentCard(a, l, now, c))
-		} else {
+		if !a.Found {
 			away = append(away, a)
+			continue
 		}
-	}
-	if len(cards) > 0 {
+		found = true
 		fmt.Fprintln(w)
-		renderCards(w, c, cards)
+		for _, line := range agentRows(a, l, now, c) {
+			fmt.Fprintln(w, line)
+		}
 	}
 	if len(away) > 0 {
 		fmt.Fprintln(w)
@@ -1139,7 +1157,7 @@ func renderStatus(w io.Writer, r statusReport, now time.Time, c painter) {
 			fmt.Fprintln(w, new(row).at(2, seg{"○", c.dim}).at(5, seg{agentName(a.Target), c.bold}).at(5+wn+2, seg{"not found", c.dim}).String())
 		}
 	}
-	if len(cards) == 0 {
+	if !found {
 		fmt.Fprintln(w)
 		for _, line := range paragraph(2, plain(errNoAgent.Error())) {
 			fmt.Fprintln(w, line)
