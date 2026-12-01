@@ -21,6 +21,12 @@ import (
 // TestMain keeps every test away from the person's own agents: a home folder of its own, no
 // CLAUDE_CONFIG_DIR, so Claude Code's settings are <home>/.claude/settings.json, and no managed settings.
 func TestMain(m *testing.M) {
+	// runMain's child: line-lx itself, with the arguments it was given, to check what it prints and its exit code.
+	if args, ok := os.LookupEnv("LINE_LX_TEST_MAIN"); ok {
+		os.Args = append([]string{"line-lx"}, strings.Fields(args)...)
+		main()
+		os.Exit(0)
+	}
 	home, err := os.MkdirTemp("", "line-lx-test-home")
 	if err != nil {
 		panic(err)

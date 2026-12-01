@@ -25,6 +25,7 @@ type agentResult struct {
 	outdated                   string           // Claude Code: its version, when it's older than minClaudeVersion
 	skipped                    string           // why the agent got nothing, when sync skipped it
 	err                        string           // why the agent failed as a whole
+	agentSkill                 string           // Codex and pi: the use-line-lx skill, added, updated, current or failed
 }
 
 // pluginChange is one plugin line-lx wrote to an agent, or took out of it.
@@ -39,6 +40,16 @@ func runSync() error {
 	api, err := newHubClient()
 	if err != nil {
 		return err
+	}
+	if jsonOut {
+		results, reportErr, err := syncTo(api, io.Discard)
+		if results == nil {
+			return err // nothing was synced: no agent, no sign-in, no answer from the hub
+		}
+		if perr := printJSON(syncJSON(api.hub, results, reportErr)); perr != nil {
+			return perr
+		}
+		return err // errSilent when an agent failed: the JSON says which
 	}
 	// The workspace's name, for the header: without it, the header has none.
 	title := []seg{plain("sync")}
@@ -56,38 +67,50 @@ func runSync() error {
 // and pi, and reports each delivery to the hub. It prints a row per agent as it goes, with a spinner on a terminal. It
 // returns errNoAgent when there's no agent, and errSilent when a target failed (the details are printed).
 func syncAll(api *hubClient) ([]*agentResult, error) {
+	results, _, err := syncTo(api, os.Stdout)
+	return results, err
+}
+
+// syncTo is syncAll, printing to w (io.Discard for --json), and saying why reporting the deliveries failed.
+func syncTo(api *hubClient, w io.Writer) (results []*agentResult, reportErr, err error) {
 	start := time.Now()
-	c := colorDepth(os.Stdout)
+	c := noColor
+	if w == os.Stdout {
+		c = colorDepth(os.Stdout)
+	}
+	print := func(lines []string) {
+		for _, l := range lines {
+			fmt.Fprintln(w, l)
+		}
+	}
 	unlock, err := syncLock()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer unlock()
 	rels, err := api.releases()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(rels) == 0 {
-		printLines(paragraph(2, seg{"Your workspace has no published plugins yet.", c.dim}))
-		fmt.Println()
+		print(paragraph(2, seg{"Your workspace has no published plugins yet.", c.dim}))
+		fmt.Fprintln(w)
 	}
 	// The plugins' lines, for their badges: a hub that doesn't say leaves them out.
 	lines := askInstalled(api).lines
 
-	var results []*agentResult
 	var failed int
-	var reportErr error
 	show := func(res *agentResult) {
 		results = append(results, res)
 		failed += res.failed
-		printLines(syncRows(res, lines, c))
+		print(syncRows(res, lines, c))
 	}
-	away := func(target string) { printLines(checkRow(c, checkNone, agentName(target), seg{"not found", c.dim})) }
+	away := func(target string) { print(checkRow(c, checkNone, agentName(target), seg{"not found", c.dim})) }
 
 	// Claude Code: line-lx writes no plugin, it connects Claude Code to the hub. Nothing is reported to the
 	// hub: Claude Code fetches the plugins itself.
 	if claudeDetected() {
-		s := spin(os.Stdout, c, c != noColor, agentName(claudeTarget))
+		s := spin(w, c, c != noColor, agentName(claudeTarget))
 		s.say("connecting to the hub")
 		res := &agentResult{name: claudeTarget}
 		done, err := claudeConnect(api, rels)
@@ -116,7 +139,7 @@ func syncAll(api *hubClient) ([]*agentResult, error) {
 			continue
 		}
 		res := &agentResult{name: t.name, where: t.dir}
-		s := spin(os.Stdout, c, c != noColor, agentName(t.name))
+		s := spin(w, c, c != noColor, agentName(t.name))
 		if err := t.sweepStaging(); err != nil { // leftovers of an interrupted sync
 			res.err, res.failed = err.Error(), 1
 			s.stop()
@@ -125,6 +148,9 @@ func syncAll(api *hubClient) ([]*agentResult, error) {
 		}
 		stamps := t.stamps()
 		for _, r := range rels {
+			if r.name == bundlePlugin { // line-lx's own skill: an older hub's plugin of that name stays out
+				continue
+			}
 			before, had := stamps[r.name]
 			if had && before.Hub == api.hub && before.VersionID == r.version.ID {
 				res.current++
@@ -157,10 +183,11 @@ func syncAll(api *hubClient) ([]*agentResult, error) {
 				reportErr = err
 			}
 		}
-		// Plugins this hub no longer has: only folders carrying our stamp, and only this hub's.
+		// Plugins this hub no longer has: only folders carrying our stamp, and only this hub's. line-lx's own skill
+		// isn't the hub's.
 		for _, name := range sortedKeys(stamps) {
 			st := stamps[name]
-			if st.Hub != api.hub || inHub[name] {
+			if st.Hub != api.hub || inHub[name] || name == bundlePlugin {
 				continue
 			}
 			s.say("removing " + name)
@@ -173,23 +200,121 @@ func syncAll(api *hubClient) ([]*agentResult, error) {
 			}
 			res.changes = append(res.changes, ch)
 		}
+		// The agent's skill to drive line-lx, the one Claude Code gets from the hub's bundle.
+		s.say("writing the " + agentSkillName + " skill")
+		var err error
+		if res.agentSkill, err = writeAgentSkill(t, api.hub); err != nil {
+			res.failed++
+			res.changes = append(res.changes, pluginChange{name: agentSkillName, action: "failed", detail: err.Error()})
+		}
 		_ = t.sweepStaging() // nothing left behind once this target is done
 		s.stop()
 		show(res)
 	}
 
 	if len(results) == 0 {
-		return nil, errNoAgent
+		return nil, nil, errNoAgent
 	}
 	if reportErr != nil {
-		printLines(checkRow(c, checkFail, "Hub", plain("Couldn't report every delivery to the hub: "+reportErr.Error())))
+		print(checkRow(c, checkFail, "Hub", plain("Couldn't report every delivery to the hub: "+reportErr.Error())))
 	}
-	fmt.Println()
-	fmt.Println(doneRow(failed, time.Since(start), c))
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, doneRow(failed, time.Since(start), c))
 	if failed > 0 || reportErr != nil {
-		return results, errSilent{}
+		return results, reportErr, errSilent{}
 	}
-	return results, nil
+	return results, nil, nil
+}
+
+// syncAgentOut is what a sync did for one agent, in `sync --json`: every field always there, null or empty when it
+// says nothing for that agent.
+type syncAgentOut struct {
+	Target     string      `json:"target"`
+	Found      bool        `json:"found"`
+	Status     string      `json:"status"`     // ok, skipped, failed or not-found
+	Location   *string     `json:"location"`   // Codex and pi: the skills folder
+	Plugins    *int        `json:"plugins"`    // Codex and pi: the hub's plugins it has now
+	Changes    []changeOut `json:"changes"`    // what this sync changed
+	AgentSkill *string     `json:"agentSkill"` // Codex and pi: the use-line-lx skill, added, updated, current, skipped or failed
+	Waiting    []string    `json:"waiting"`    // Claude Code: plugins it installs or updates at its next start
+	Detail     *string     `json:"detail"`     // why it was skipped or failed, or what to know
+	Next       *string     `json:"next"`       // what the person does for the agent to load it
+}
+
+type changeOut struct {
+	Name    string `json:"name"`
+	Version string `json:"version,omitempty"`
+	From    string `json:"from,omitempty"`
+	Action  string `json:"action"` // added, updated, removed or failed
+	Detail  string `json:"detail,omitempty"`
+}
+
+// syncJSON is `sync --json`: every agent line-lx knows, in its order, with what the sync did there.
+func syncJSON(hub string, results []*agentResult, reportErr error) object {
+	byName := map[string]*agentResult{}
+	failed := 0
+	for _, r := range results {
+		byName[r.name] = r
+		failed += r.failed
+	}
+	changes := func(list []pluginChange) []changeOut {
+		out := []changeOut{}
+		for _, ch := range list {
+			out = append(out, changeOut{Name: ch.name, Version: ch.version, From: ch.from, Action: ch.action, Detail: ch.detail})
+		}
+		return out
+	}
+	agents := []syncAgentOut{}
+	text := func(s string) *string {
+		if s == "" {
+			return nil
+		}
+		return &s
+	}
+	for _, target := range []string{claudeTarget, "codex", "pi"} {
+		r, found := byName[target]
+		a := syncAgentOut{Target: target, Found: found, Status: "not-found", Changes: []changeOut{}, Waiting: []string{}}
+		switch {
+		case !found:
+		case r.skipped != "":
+			a.Status, a.Detail = "skipped", text(r.skipped)
+		case r.err != "":
+			a.Status, a.Detail = "failed", text(r.err)
+		case r.claude != nil:
+			a.Status, a.Changes = "ok", changes(r.claude.updated)
+			a.Waiting = append(append(a.Waiting, r.claude.pending...), r.claude.behind...)
+			switch {
+			case len(r.claude.updated) > 0:
+				a.Next = text("Restart Claude Code to run the new versions.")
+			case r.claude.reload:
+				a.Next = text("Run /reload-plugins in Claude Code, or restart it.")
+			case len(a.Waiting) > 0 || !r.claude.now:
+				a.Next = text("Start a new Claude Code session: it installs and updates the plugins as it starts.")
+			}
+			if r.outdated != "" {
+				a.Detail = text(outdatedText(r.outdated))
+			}
+		default:
+			n := r.delivered + r.current
+			a.Status, a.Location, a.Plugins, a.Changes, a.AgentSkill = "ok", text(r.where), &n, changes(r.changes), text(r.agentSkill)
+			if r.failed > 0 {
+				a.Status = "failed"
+			}
+			if r.delivered+r.removed > 0 || r.agentSkill == "added" || r.agentSkill == "updated" {
+				a.Next = text(nextStep(target))
+			}
+			if r.agentSkill == "skipped" {
+				a.Detail = text("A " + bundlePlugin + " folder here isn't line-lx's, so it left it alone, without the " + agentSkillName + " skill.")
+			}
+		}
+		agents = append(agents, a)
+	}
+	var report *string
+	if reportErr != nil {
+		msg := reportErr.Error()
+		report = &msg
+	}
+	return doc(hub, object{{"ok", failed == 0 && reportErr == nil}, {"failed", failed}, {"reportError", report}, {"agents", agents}})
 }
 
 // syncRows is what a sync did for one agent, for people: its check row, the plugins it changed, and the next step.
@@ -247,12 +372,19 @@ func syncRows(r *agentResult, lines map[string]string, c painter) []string {
 		if r.failed > 0 {
 			kind = checkFail
 		}
-		if len(r.changes) == 0 {
+		if len(r.changes) == 0 && r.agentSkill != "added" && r.agentSkill != "updated" {
 			detail = append(detail, seg{" · nothing new", c.dim})
 		}
 		add(checkRow(c, kind, name, detail...))
 		add(changeRows(r.changes, lines, c))
-		if next := nextStep(r.name); next != "" && r.delivered+r.removed > 0 {
+		fresh := r.agentSkill == "added" || r.agentSkill == "updated"
+		if r.agentSkill == "skipped" {
+			add(noteRow(c, checkCol, fmt.Sprintf("Left your own %s folder alone, so the %s skill isn't here: move it away to get it.", bundlePlugin, agentSkillName)))
+		}
+		if fresh {
+			add(noteRow(c, checkCol, fmt.Sprintf("Wrote the %s skill: %s knows how to drive line-lx for you.", agentSkillName, name)))
+		}
+		if next := nextStep(r.name); next != "" && (r.delivered+r.removed > 0 || fresh) {
 			add(fixRow(c, checkCol, next))
 		}
 	}
@@ -275,9 +407,16 @@ func changeRows(changes []pluginChange, lines map[string]string, c painter) []st
 	if badges {
 		at += 5
 	}
+	// line-lx's own skill has no version to show.
+	v := func(ch pluginChange) string {
+		if ch.version == "" {
+			return ""
+		}
+		return "v" + ch.version
+	}
 	var names, versions int
 	for _, ch := range changes {
-		names, versions = max(names, cols(ch.name)), max(versions, cols("v"+ch.version))
+		names, versions = max(names, cols(ch.name)), max(versions, cols(v(ch)))
 	}
 	version := at + max(18, names+2)
 	action := version + versions + 3
@@ -287,7 +426,7 @@ func changeRows(changes []pluginChange, lines map[string]string, c painter) []st
 		if badges {
 			r.at(checkCol, c.badge(lines[ch.name], false))
 		}
-		r.at(at, seg{ch.name, c.bold}).at(version, plain("v"+ch.version))
+		r.at(at, seg{ch.name, c.bold}).at(version, plain(v(ch)))
 		switch {
 		case ch.action == "added":
 			r.at(action, seg{"added", c.green})
@@ -364,95 +503,105 @@ func hubReleases(api *hubClient) (map[string]release, error) {
 	return out, nil
 }
 
+// listReport is `list --json`. guide.md documents it.
+type listReport struct {
+	Schema     int         `json:"schema"`
+	Hub        string      `json:"hub"`
+	HubStatus  string      `json:"hubStatus"` // as status's
+	HubMessage string      `json:"hubMessage,omitempty"`
+	Agents     []listAgent `json:"agents"`
+}
+
+type listAgent struct {
+	Target   string       `json:"target"`
+	Found    bool         `json:"found"`
+	Location string       `json:"location,omitempty"` // Codex, pi: the skills folder; Claude Code: its marketplace
+	Note     string       `json:"note,omitempty"`     // why its plugins aren't listed
+	Plugins  []listPlugin `json:"plugins"`
+}
+
+type listPlugin struct {
+	Name          string  `json:"name"`
+	Version       string  `json:"version"`
+	State         string  `json:"state"` // up-to-date, behind, not-in-hub, other-hub, modified, or installed (the hub's latest is unknown)
+	LatestVersion *string `json:"latestVersion"`
+	From          string  `json:"from,omitempty"`
+}
+
+// listState is how an installed plugin stands against the hub, in status's words. A file target's line-lx is
+// line-lx's own skill, compared with this line-lx's.
+func listState(hub string, rels map[string]release, name string, p installedPlugin, fileTarget bool) listPlugin {
+	out := listPlugin{Name: name, Version: clean(p.version), State: pluginInstalled}
+	if fileTarget && name == bundlePlugin {
+		own := agentSkillRelease().version
+		rels = map[string]release{name: {name: name, version: own}}
+	}
+	switch state := hubState(hub, rels, name, p); {
+	case state == stateCurrent:
+		out.State = pluginUpToDate
+	case strings.HasPrefix(state, "update available"):
+		latest := clean(rels[name].version.Version)
+		out.State, out.LatestVersion = pluginBehind, &latest
+	case state == "not in the hub anymore":
+		out.State = pluginNotInHub
+	case strings.HasPrefix(state, "from "):
+		out.State, out.From = pluginOtherHub, clean(p.hub)
+	}
+	if out.State == pluginUpToDate {
+		out.LatestVersion = &out.Version
+	}
+	return out
+}
+
 func runList() error {
 	hub, err := currentHub()
 	if err != nil {
 		return err
 	}
-	c := colorDepth(os.Stdout)
-	writeHeader(os.Stdout, c, []seg{plain("list")}, nil)
+	r := listReport{Schema: outSchema, Hub: hub, HubStatus: hubOK, Agents: []listAgent{}}
 	var rels map[string]release
 	api, err := newHubClient()
 	if err == nil {
 		rels, err = hubReleases(api)
 	}
 	if err != nil {
-		// Why there's nothing to compare with, in status's words: the error itself when it tells more.
-		why := statusReport{HubStatus: hubFailed, HubMessage: err.Error()}
+		// Why there's nothing to compare with, in status's words.
+		r.HubStatus, r.HubMessage = hubFailed, err.Error()
 		var none errNotSignedIn
 		var refused errSignInRefused
 		var away errUnreachable
 		switch {
 		case errors.As(err, &none):
-			why.HubStatus = hubSignedOut
+			r.HubStatus = hubSignedOut
 		case errors.As(err, &refused):
-			why.HubStatus = hubRefused
+			r.HubStatus = hubRefused
 		case errors.As(err, &away):
-			why.HubStatus = hubUnreachable
-		}
-		note, cause := hubNote(why)
-		fmt.Println()
-		printLines(paragraph(2, plain(note)))
-		if cause != "" {
-			printLines(paragraph(2, seg{cause, c.dim}))
+			r.HubStatus = hubUnreachable
 		}
 	}
-	// An agent: its name and where its plugins are, then a row each.
-	section := func(target string, where []seg, rows []string) {
-		fmt.Println()
-		head := new(row).at(2, seg{agentName(target), c.bold})
-		if len(where) > 0 {
-			head.add(plain("  ")).add(where...)
-		}
-		fmt.Println(head.String())
-		printLines(rows)
-	}
-	// Each plugin: its name, its version, and how it stands against the hub.
-	show := func(target string, where []seg, installed map[string]installedPlugin) {
-		names, versions := 0, 0
-		for name, p := range installed {
-			names, versions = max(names, cols(name)), max(versions, cols(clean(p.version)))
-		}
-		var rows []string
-		if len(installed) == 0 {
-			rows = []string{new(row).at(5, seg{"nothing from line-lx yet", c.dim}).String()}
-		}
+	plugins := func(installed map[string]installedPlugin, fileTarget bool) []listPlugin {
+		out := []listPlugin{}
 		for _, name := range sortedKeys(installed) {
-			p := installed[name]
-			state := hubState(hub, rels, name, p)
-			paint := c.dim
-			switch {
-			case state == stateCurrent:
-				paint = c.green
-			case strings.HasPrefix(state, "update available"):
-				paint = c.bold
-			}
-			r := new(row).at(5, seg{name, c.bold}).at(5+names+2, seg{clean(p.version), c.dim})
-			if state != "" { // without the hub's answer, there's nothing to compare with
-				r.at(5+names+2+versions+3, seg{clean(state), paint})
-			}
-			rows = append(rows, r.String())
+			out = append(out, listState(hub, rels, name, installed[name], fileTarget))
 		}
-		section(target, where, rows)
+		return out
 	}
-
-	found := false
-	if claudeDetected() {
-		found = true
+	claude := listAgent{Target: claudeTarget, Found: claudeDetected(), Plugins: []listPlugin{}}
+	if claude.Found {
 		market, _, _, err := claudeConnection(hub)
-		note := func(text string) []string { return paragraph(5, seg{text, c.dim}) }
+		claude.Location = market
 		switch {
 		case err != nil:
-			section(claudeTarget, nil, note("can't read its settings: "+err.Error()))
+			claude.Note = "can't read its settings: " + err.Error()
 		case market == "":
-			section(claudeTarget, nil, note("not connected to the hub: run `line-lx sync`"))
+			claude.Note = "not connected to the hub: run `line-lx sync`"
 		case !claudeOnPath():
-			section(claudeTarget, []seg{{market, c.dim}}, note("connected; line-lx lists its plugins only with `claude` on PATH"))
+			claude.Note = "connected; line-lx lists its plugins only with `claude` on PATH"
 		default:
 			// What Claude Code installed from the hub's marketplace, but the bundle: it's not a plugin of the hub.
 			versions, err := claudeInstalled(market)
 			if err != nil {
-				section(claudeTarget, []seg{{market, c.dim}}, note("can't list its plugins: "+err.Error()))
+				claude.Note = "can't list its plugins: " + err.Error()
 				break
 			}
 			installed := map[string]installedPlugin{}
@@ -461,25 +610,105 @@ func runList() error {
 					installed[name] = installedPlugin{version: v, hub: hub}
 				}
 			}
-			show(claudeTarget, []seg{{market + " · installed by Claude Code", c.dim}}, installed)
+			claude.Plugins = plugins(installed, false)
 		}
 	}
+	r.Agents = append(r.Agents, claude)
 	for _, t := range fileTargets() {
-		if t.detected() {
-			found = true
-			show(t.name, []seg{{tilde(t.dir), c.dim}}, fileInstalled(t))
+		a := listAgent{Target: t.name, Found: t.detected(), Plugins: []listPlugin{}}
+		if a.Found {
+			a.Location, a.Plugins = t.dir, plugins(fileInstalled(t), true)
+			if agentSkillState(t, hub) == skillModified {
+				for i := range a.Plugins {
+					if a.Plugins[i].Name == bundlePlugin {
+						a.Plugins[i].State = pluginModified
+					}
+				}
+			}
+		}
+		r.Agents = append(r.Agents, a)
+	}
+	if jsonOut {
+		return printJSON(r)
+	}
+	renderList(os.Stdout, r, colorDepth(os.Stdout))
+	return nil
+}
+
+// renderList writes the plugins installed here for people: a section per agent found, a row per plugin.
+func renderList(w io.Writer, r listReport, c painter) {
+	writeHeader(w, c, []seg{plain("list")}, nil)
+	print := func(lines []string) {
+		for _, l := range lines {
+			fmt.Fprintln(w, l)
+		}
+	}
+	if note, cause := hubNote(statusReport{HubStatus: r.HubStatus, HubMessage: r.HubMessage}); note != "" {
+		fmt.Fprintln(w)
+		print(paragraph(2, plain(note)))
+		if cause != "" {
+			print(paragraph(2, seg{cause, c.dim}))
+		}
+	}
+	found := false
+	for _, a := range r.Agents {
+		if !a.Found {
+			continue
+		}
+		found = true
+		fmt.Fprintln(w)
+		head := new(row).at(2, seg{agentName(a.Target), c.bold})
+		switch {
+		case a.Target == claudeTarget && a.Location != "" && a.Note == "":
+			head.add(plain("  "), seg{a.Location + " · installed by Claude Code", c.dim})
+		case a.Target == claudeTarget && a.Location != "":
+			head.add(plain("  "), seg{a.Location, c.dim})
+		case a.Location != "":
+			head.add(plain("  "), seg{tilde(a.Location), c.dim})
+		}
+		fmt.Fprintln(w, head.String())
+		if a.Note != "" {
+			print(paragraph(5, seg{a.Note, c.dim}))
+			continue
+		}
+		if len(a.Plugins) == 0 {
+			fmt.Fprintln(w, new(row).at(5, seg{"nothing from line-lx yet", c.dim}).String())
+		}
+		names, versions := 0, 0
+		for _, p := range a.Plugins {
+			names, versions = max(names, cols(p.Name)), max(versions, cols(p.Version))
+		}
+		for _, p := range a.Plugins {
+			row := new(row).at(5, seg{p.Name, c.bold}).at(5+names+2, seg{p.Version, c.dim})
+			state := seg{"", c.dim}
+			switch p.State {
+			case pluginUpToDate:
+				state = seg{stateCurrent, c.green}
+			case pluginBehind:
+				state = seg{"update available (" + *p.LatestVersion + ")", c.bold}
+			case pluginNotInHub:
+				state.text = "not in the hub anymore"
+			case pluginOtherHub:
+				state.text = "from " + p.From
+			case pluginModified:
+				state = seg{"changed here: run `line-lx sync`", c.bold}
+			}
+			if state.text != "" { // without the hub's answer, there's nothing to compare with
+				row.at(5+names+2+versions+3, state)
+			}
+			fmt.Fprintln(w, row.String())
 		}
 	}
 	if !found {
-		fmt.Println()
-		printLines(paragraph(2, plain(errNoAgent.Error())))
+		fmt.Fprintln(w)
+		print(paragraph(2, plain(errNoAgent.Error())))
 	}
-	return nil
 }
 
 // doctorCheck is one of doctor's rows: its outcome, what it checks, what it found (text, then more in dim), what to do
 // about it, and a dim note.
 type doctorCheck struct {
+	id                string // for --json: stable, one per check; "" is its label's
 	kind              int
 	label, text, more string
 	fix, note         string
@@ -491,13 +720,49 @@ func runDoctor() error {
 		return err
 	}
 	checks := doctorChecks(hub)
-	renderDoctor(os.Stdout, checks, colorDepth(os.Stdout))
+	if jsonOut {
+		if err := printJSON(doctorJSON(hub, checks)); err != nil {
+			return err
+		}
+	} else {
+		renderDoctor(os.Stdout, checks, colorDepth(os.Stdout))
+	}
 	for _, k := range checks {
 		if k.kind == checkFail {
 			return errSilent{}
 		}
 	}
 	return nil
+}
+
+// doctorJSON is `doctor --json`: each check with its outcome, what it found, and the fix. guide.md documents it.
+func doctorJSON(hub string, checks []doctorCheck) object {
+	type checkOut struct {
+		ID     string `json:"id"`
+		Label  string `json:"label"`
+		Status string `json:"status"` // ok, failed, warning, or none: nothing to check, such as an agent that isn't here
+		Detail string `json:"detail"`
+		Fix    string `json:"fix,omitempty"`
+		Note   string `json:"note,omitempty"`
+	}
+	out := []checkOut{}
+	var problems, warnings int
+	for _, k := range checks {
+		status := map[int]string{checkOK: "ok", checkFail: "failed", checkWarn: "warning", checkNone: "none"}[k.kind]
+		switch k.kind {
+		case checkFail:
+			problems++
+		case checkWarn:
+			warnings++
+		}
+		id := k.id
+		if id == "" {
+			id = strings.ReplaceAll(strings.ToLower(k.label), " ", "-")
+		}
+		out = append(out, checkOut{ID: id, Label: k.label, Status: status,
+			Detail: strings.TrimPrefix(k.text+k.more, " "), Fix: k.fix, Note: k.note})
+	}
+	return doc(hub, object{{"ok", problems == 0}, {"problems", problems}, {"warnings", warnings}, {"checks", out}})
 }
 
 // doctorChecks checks the hub, the sign-in and each agent. A failure makes doctor exit 1; a warning doesn't.
@@ -577,11 +842,11 @@ func doctorChecks(hub string) []doctorCheck {
 			version, good := claudeVersionOK(string(out))
 			switch {
 			case err != nil:
-				add(doctorCheck{kind: checkWarn, label: name, text: "can't tell its version: " + err.Error()})
+				add(doctorCheck{id: "claude-code-version", kind: checkWarn, label: name, text: "can't tell its version: " + err.Error()})
 			case !good:
-				add(doctorCheck{kind: checkWarn, label: name, text: outdatedText(version), fix: claudeUpdate})
+				add(doctorCheck{id: "claude-code-version", kind: checkWarn, label: name, text: outdatedText(version), fix: claudeUpdate})
 			default:
-				add(doctorCheck{kind: checkOK, label: name, text: version, more: " · " + minClaudeVersion + " or later"})
+				add(doctorCheck{id: "claude-code-version", kind: checkOK, label: name, text: version, more: " · " + minClaudeVersion + " or later"})
 			}
 		}
 		// A warning, as in the session notice: plugins out for a day that Claude Code still lacks.
@@ -589,9 +854,9 @@ func doctorChecks(hub string) []doctorCheck {
 			if hv := askInstalled(api); hv.status == hubOK && hv.workspace != nil {
 				slug := hv.workspace.Slug
 				if missing, behind := noticeLag(hub, slug, hv, readClaudeLocal(hub, slug), turnedOff(market)); len(missing) > 0 {
-					add(doctorCheck{kind: checkWarn, label: name, text: plural(len(missing), "plugin") + " not installed for over a day", more: " · " + names(missing), fix: "Run `line-lx sync`."})
+					add(doctorCheck{id: "claude-code-plugins", kind: checkWarn, label: name, text: plural(len(missing), "plugin") + " not installed for over a day", more: " · " + names(missing), fix: "Run `line-lx sync`."})
 				} else if len(behind) > 0 {
-					add(doctorCheck{kind: checkWarn, label: name, text: plural(len(behind), "plugin") + " behind for over a day", more: " · " + names(behind),
+					add(doctorCheck{id: "claude-code-plugins", kind: checkWarn, label: name, text: plural(len(behind), "plugin") + " behind for over a day", more: " · " + names(behind),
 						fix: "Send a message in Claude Code: it updates within 10 minutes. Then run `/reload-plugins`."})
 				}
 			}
@@ -628,6 +893,10 @@ func doctorChecks(hub string) []doctorCheck {
 			k.kind, k.fix = checkFail, "Run `line-lx sync`."
 		}
 		add(k)
+		// line-lx's own skill, which tells the agent how to drive line-lx: a warning, as sync puts it back.
+		if why := agentSkillProblem(agentSkillState(t, hub)); why != "" {
+			add(doctorCheck{id: t.name + "-agent-skill", kind: checkWarn, label: agentName(t.name), text: why, fix: "Run `line-lx sync`."})
+		}
 	}
 	if !found {
 		add(doctorCheck{kind: checkFail, label: "Agents", text: "none found", fix: "Install Codex, pi or Claude Code."})
@@ -682,6 +951,12 @@ func renderDoctor(w io.Writer, checks []doctorCheck, c painter) {
 func plural(n int, word string) string {
 	if n == 1 {
 		return "1 " + word
+	}
+	switch word {
+	case "person":
+		return fmt.Sprintf("%d people", n)
+	case "entry":
+		return fmt.Sprintf("%d entries", n)
 	}
 	return fmt.Sprintf("%d %ss", n, word)
 }

@@ -46,6 +46,7 @@ const (
 	pluginMissing   = "missing"    // the hub has it for this agent, this machine doesn't
 	pluginNotInHub  = "not-in-hub" // here from this hub, which no longer has it
 	pluginOtherHub  = "other-hub"  // here from another hub: line-lx leaves it alone
+	pluginModified  = "modified"   // line-lx's own skill in Codex or pi, changed here: sync puts it back
 )
 
 // statusReport is `line-lx status --json`. README.md documents it.
@@ -574,7 +575,8 @@ func mergePlugins(target, hub string, local map[string]localPlugin, hv hubView) 
 		if listed {
 			latest = h.latest
 		}
-		p := statusPlugin{Name: name, Bundle: target == claudeTarget && isBundle(name),
+		// Claude Code's bundle, and in Codex and pi, line-lx's own skill (agentskill.go), which this line-lx versions.
+		p := statusPlugin{Name: name, Bundle: isBundle(name) && (target == claudeTarget || name == bundlePlugin),
 			Skills: []statusSkill{}, Hooks: []statusHook{}}
 		if line, ok := hv.lines[name]; ok && (!here || l.hub == hub) { // one from another hub isn't on this hub's map
 			route := metroLines[line].route
@@ -582,6 +584,11 @@ func mergePlugins(target, hub string, local map[string]localPlugin, hv hubView) 
 		}
 		if listed {
 			p.DeliveredVersion, p.FirstDeliveredAt, p.LastDeliveredAt = h.delivered, h.first, h.last
+		}
+		own := p.Bundle && target != claudeTarget // line-lx's own skill: this line-lx has its latest version
+		if own {
+			v := agentSkillRelease().version.Version
+			latest, known = &v, true
 		}
 		if !here {
 			if latest == nil {
@@ -602,7 +609,7 @@ func mergePlugins(target, hub string, local map[string]localPlugin, hv hubView) 
 		switch {
 		case l.hub != hub:
 			p.State, p.From = pluginOtherHub, bounded(l.hub, 200)
-		case hv.status != hubOK:
+		case hv.status != hubOK && !own:
 			p.State = pluginInstalled
 		case !known && !p.Bundle: // the bundle isn't a plugin of the hub: an older hub doesn't list it
 			p.State = pluginNotInHub
@@ -697,6 +704,13 @@ func buildStatus(hub string, hv hubView) statusReport {
 				a.Connected = a.Connected || p.hub == hub
 			}
 			a.Plugins = mergePlugins(t.name, hub, local, hv)
+			if agentSkillState(t, hub) == skillModified {
+				for i := range a.Plugins {
+					if a.Plugins[i].Bundle {
+						a.Plugins[i].State, a.Plugins[i].Behind = pluginModified, true
+					}
+				}
+			}
 		}
 		r.Agents = append(r.Agents, a)
 	}
@@ -767,6 +781,8 @@ func stateSeg(p statusPlugin, c painter) seg {
 		return seg{"not in the hub", c.dim}
 	case pluginOtherHub:
 		return seg{"other hub", c.dim}
+	case pluginModified:
+		return seg{"changed here", c.bold}
 	}
 	return seg{"installed", c.dim}
 }
@@ -865,7 +881,7 @@ func countPlugins(r statusReport) tally {
 			switch p.State {
 			case pluginUpToDate:
 				t.upToDate++
-			case pluginBehind:
+			case pluginBehind, pluginModified:
 				t.behind++
 			case pluginMissing:
 				t.missing++
@@ -1035,7 +1051,7 @@ func agentCard(a statusAgent, l statusLayout, now time.Time, c painter) card {
 		switch p.State {
 		case pluginMissing:
 			missing++
-		case pluginBehind:
+		case pluginBehind, pluginModified:
 			behind++
 		case pluginNotInHub:
 			gone++
@@ -1142,17 +1158,14 @@ func firstOf(times ...*time.Time) *time.Time {
 
 // runStatus shows what's installed on this machine from the hub, per agent, side by side with the hub's view.
 // It changes nothing here; it exits 1 only when it can't tell which hub is the current one.
-func runStatus(asJSON bool) error {
+func runStatus() error {
 	hub, err := currentHub()
 	if err != nil {
 		return err
 	}
 	r := buildStatus(hub, fetchHubView(hub))
-	if asJSON {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetEscapeHTML(false)
-		enc.SetIndent("", "  ")
-		return enc.Encode(r)
+	if jsonOut {
+		return printJSON(r)
 	}
 	renderStatus(os.Stdout, r, time.Now(), colorDepth(os.Stdout))
 	return nil

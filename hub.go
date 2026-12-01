@@ -97,10 +97,13 @@ type release struct {
 	version pluginVersion
 }
 
-// apiError is the hub's answer to a failed request.
+// apiError is the hub's answer to a failed request: its status, its error code (such as conflict), and its message.
+// retryAfter is its Retry-After, in seconds, when it gave one.
 type apiError struct {
-	status  int
-	message string
+	status     int
+	code       string
+	message    string
+	retryAfter int
 }
 
 func (e *apiError) Error() string {
@@ -191,15 +194,46 @@ func (c *hubClient) send(method, target string, data []byte) (*http.Response, er
 	if res.StatusCode >= 300 {
 		defer res.Body.Close()
 		var e struct {
-			Error struct{ Message string } `json:"error"`
+			Error struct {
+				Code    string          `json:"code"`
+				Message string          `json:"message"`
+				Details json.RawMessage `json:"details"`
+			} `json:"error"`
 		}
 		_ = json.NewDecoder(limited(res.Body)).Decode(&e)
 		if e.Error.Message == "" {
 			e.Error.Message = http.StatusText(res.StatusCode)
 		}
-		return nil, &apiError{res.StatusCode, e.Error.Message}
+		if e.Error.Code == "validation_error" {
+			e.Error.Message += issues(e.Error.Details)
+		}
+		retry, _ := strconv.Atoi(res.Header.Get("Retry-After"))
+		return nil, &apiError{res.StatusCode, bounded(e.Error.Code, 64), e.Error.Message, max(0, retry)}
 	}
 	return res, nil
+}
+
+// issues says what a validation_error's details say is wrong, so the fix is in the message: " (files.0.path: …; …)".
+func issues(details json.RawMessage) string {
+	var list []struct {
+		Path    []any  `json:"path"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(details, &list) != nil || len(list) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, i := range list[:min(len(list), 5)] {
+		where := make([]string, len(i.Path))
+		for j, p := range i.Path {
+			where[j] = fmt.Sprint(p)
+		}
+		parts = append(parts, strings.TrimPrefix(strings.Join(where, ".")+": ", ": ")+bounded(i.Message, 200))
+	}
+	if len(list) > 5 {
+		parts = append(parts, fmt.Sprintf("and %d more", len(list)-5))
+	}
+	return " (" + strings.Join(parts, "; ") + ")"
 }
 
 // releases returns each plugin's newest version; plugins never published are skipped.
@@ -281,6 +315,14 @@ func runWhoami() error {
 	var m me
 	if err := c.do("GET", "/api/me", nil, &m); err != nil {
 		return err
+	}
+	if jsonOut {
+		return printJSON(doc(c.hub, object{
+			{"user", object{{"name", clean(m.User.Name)}, {"email", clean(m.User.Email)}}},
+			{"workspace", object{{"slug", clean(m.Org.Slug)}, {"name", clean(m.Org.Name)}}},
+			{"role", clean(m.Role)},
+			{"webApp", webApp(c.hub, "")},
+		}))
 	}
 	p := colorDepth(os.Stdout)
 	writeHeader(os.Stdout, p, []seg{plain(clean(m.User.Name))}, []seg{{clean(m.User.Email), p.dim}})
