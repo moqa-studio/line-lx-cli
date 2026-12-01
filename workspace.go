@@ -813,6 +813,11 @@ func renderReviews(w io.Writer, plugin string, ver latestVersion, reviews []revi
 // what found it. The first findingsShown; --json has them all.
 func findingRows(c painter, findings []findingOut, at int) []string {
 	var out []string
+	// The title starts after the longest severity shown, and two spaces: "CRITICAL" is 8 columns.
+	title := at
+	for _, f := range findings[:min(len(findings), findingsShown)] {
+		title = max(title, at+cols(f.Severity)+2)
+	}
 	for j, f := range findings {
 		if j == findingsShown {
 			out = append(out, new(row).at(at, seg{fmt.Sprintf("… and %d more: --json has them all.", len(findings)-j), c.dim}).String())
@@ -825,7 +830,7 @@ func findingRows(c painter, findings []findingOut, at int) []string {
 		case f.Severity == "critical" || f.Severity == "high" || f.Severity == "medium":
 			sev.paint = c.bold
 		}
-		out = append(out, new(row).at(at, sev).at(at+8, plain(fitWords(f.Title, screenWidth-at-8))).String())
+		out = append(out, new(row).at(at, sev).at(title, plain(fitWords(f.Title, screenWidth-title))).String())
 		var where []string
 		if f.File != nil {
 			loc := *f.File
@@ -838,7 +843,7 @@ func findingRows(c painter, findings []findingOut, at int) []string {
 		if f.Gate {
 			where = append(where, "blocks a publish")
 		}
-		out = append(out, paragraph(at+8, seg{strings.Join(slices.DeleteFunc(where, func(s string) bool { return s == "" }), " · "), c.dim})...)
+		out = append(out, paragraph(title, seg{strings.Join(slices.DeleteFunc(where, func(s string) bool { return s == "" }), " · "), c.dim})...)
 	}
 	return out
 }
