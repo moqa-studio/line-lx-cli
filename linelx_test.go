@@ -297,3 +297,11 @@ func TestRetryAfterRateLimit(t *testing.T) {
 		t.Errorf("error = %v after %d calls, want a 429 after 2", err, calls)
 	}
 }
+
+// asJSON sets the commands' --json for one test.
+func asJSON(t *testing.T, on bool) {
+	t.Helper()
+	was := jsonOut
+	jsonOut = on
+	t.Cleanup(func() { jsonOut = was })
+}

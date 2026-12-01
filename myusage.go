@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,12 +24,22 @@ const runsSchema = 1
 type runsReport struct {
 	Schema         int          `json:"schema"`
 	Hub            string       `json:"hub"`
+	Scope          string       `json:"scope"`  // mine, or workspace (--workspace)
 	Period         string       `json:"period"` // week or month
 	Since          *string      `json:"since"`  // the first day counted, from the hub
 	AgentReporting *bool        `json:"agentReporting"`
 	Runs           int          `json:"runs"`
 	Plugins        []runsPlugin `json:"plugins"`
 	Agents         []runsAgent  `json:"agents"`
+	// The workspace's only, as the hub protects them: counts rounded to 5 while the per-person view is off, and the
+	// groups of fewer than 5 people left out, by source.
+	Rounded *bool        `json:"rounded,omitempty"`
+	Hidden  *usageHidden `json:"hidden,omitempty"`
+}
+
+type usageHidden struct {
+	Hub   int `json:"hub"`
+	Agent int `json:"agent"`
 }
 
 type runsPlugin struct {
@@ -63,7 +72,7 @@ var isoDay = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 // countRuns reads the hub's rows as the web app's "Runs reported by agents" does: source agent, kind activated. Names
 // are cleaned and bounded. Plugins come in the hub's order (hv's, the web app's), then by name; agents by runs.
 func countRuns(hub, period string, mine myUsage, hv hubView, reporting *bool) runsReport {
-	r := runsReport{Schema: runsSchema, Hub: hub, Period: period, AgentReporting: reporting, Plugins: []runsPlugin{}, Agents: []runsAgent{}}
+	r := runsReport{Schema: runsSchema, Hub: hub, Scope: "mine", Period: period, AgentReporting: reporting, Plugins: []runsPlugin{}, Agents: []runsAgent{}}
 	if isoDay.MatchString(mine.Since) {
 		r.Since = &mine.Since
 	}
@@ -123,7 +132,12 @@ func renderUsage(w io.Writer, r runsReport, c painter) {
 	if r.Runs == 1 {
 		runs = "run"
 	}
-	writeHeader(w, c, []seg{plain("Your runs · " + days)}, []seg{{fmt.Sprint(r.Runs), c.bold}, {" " + runs, c.dim}})
+	whose := "Your runs · "
+	if r.Scope == "workspace" {
+		whose = "Workspace runs · "
+		other = strings.Replace(other, "line-lx usage", "line-lx usage --workspace", 1)
+	}
+	writeHeader(w, c, []seg{plain(whose + days)}, []seg{{fmt.Sprint(r.Runs), c.bold}, {" " + runs, c.dim}})
 	fmt.Fprintln(w)
 	lines := func(segs ...seg) {
 		for _, l := range paragraph(2, segs...) {
@@ -136,6 +150,9 @@ func renderUsage(w io.Writer, r runsReport, c painter) {
 		if off {
 			lines(plain("Agent reporting is off in this workspace, so no runs are counted."))
 			lines(seg{"While it is off, nothing about usage leaves anyone's computer. An admin turns it on in Settings › General › Usage.", c.dim})
+		} else if r.Scope == "workspace" {
+			lines(plain("Nothing counted in the workspace yet."))
+			lines(seg{"The skills people run while agent reporting is on land here. Groups of fewer than 5 people are hidden.", c.dim})
 		} else {
 			lines(plain("Nothing counted for you yet."))
 			lines(seg{"The skills you run while agent reporting is on land here.", c.dim})
@@ -181,15 +198,28 @@ func renderUsage(w io.Writer, r runsReport, c painter) {
 	}
 
 	fmt.Fprintln(w)
-	lines(seg{"Only your own runs. Admins see the workspace's totals in the web app.", c.dim})
+	switch {
+	case r.Scope != "workspace":
+		lines(seg{"Only your own runs: admins see the workspace's with --workspace.", c.dim})
+	case r.Hidden != nil && r.Hidden.Agent > 0:
+		are := "are"
+		if r.Hidden.Agent == 1 {
+			are = "is"
+		}
+		lines(seg{fmt.Sprintf("%s of fewer than 5 people over 30 days %s hidden.", plural(r.Hidden.Agent, "group"), are), c.dim})
+	}
+	if r.Rounded != nil && *r.Rounded {
+		lines(seg{"Counts are rounded to 5 while the per-person view is off.", c.dim})
+	}
 	if off {
 		lines(seg{"Agent reporting is off now in this workspace: new runs aren't counted.", c.dim})
 	}
 	lines(seg{other, c.dim})
 }
 
-// runUsage shows the person's own runs over the last 7 days, or 30 with month. It needs a sign-in; it writes nothing.
-func runUsage(month, asJSON bool) error {
+// runUsage shows the person's own runs over the last 7 days, or 30 with month; with workspace, the workspace's, for
+// admins and owners. It needs a sign-in; it writes nothing.
+func runUsage(month, workspace bool) error {
 	api, err := newHubClient() // without a sign-in, its error says to run `line-lx login`
 	if err != nil {
 		return err
@@ -199,12 +229,19 @@ func runUsage(month, asJSON bool) error {
 		period = "month"
 	}
 	var mine myUsage
-	if err := api.do("GET", "/api/usage/mine?period="+period, nil, &mine); err != nil {
+	var totals usageTotals
+	if workspace {
+		err = api.do("GET", "/api/usage?period="+period, nil, &totals)
+		mine.Since, mine.Rows = totals.Since, totals.Rows
+	} else {
+		err = api.do("GET", "/api/usage/mine?period="+period, nil, &mine)
+	}
+	if err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) && ae.status == http.StatusNotFound {
 			return fmt.Errorf("The hub at %s doesn't count usage yet: it needs an update.", api.hub)
 		}
-		return err
+		return inWebApp(err, webApp(api.hub, "/usage"))
 	}
 	// The lines and the web app's order, and whether agent reporting is on: without them, the runs still show.
 	hv := askInstalled(api)
@@ -214,12 +251,19 @@ func runUsage(month, asJSON bool) error {
 	_ = api.do("GET", "/api/usage/settings", nil, &settings)
 
 	r := countRuns(api.hub, period, mine, hv, settings.AgentReporting)
-	if asJSON {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetEscapeHTML(false)
-		enc.SetIndent("", "  ")
-		return enc.Encode(r)
+	if workspace {
+		r.Scope, r.Rounded, r.Hidden = "workspace", &totals.Rounded, &usageHidden{max(0, totals.Hidden.Hub), max(0, totals.Hidden.Agent)}
+	}
+	if jsonOut {
+		return printJSON(r)
 	}
 	renderUsage(os.Stdout, r, colorDepth(os.Stdout))
 	return nil
+}
+
+// usageTotals is the hub's answer to GET /api/usage: the workspace's rows, protected (admins and owners).
+type usageTotals struct {
+	myUsage
+	Rounded bool        `json:"rounded"`
+	Hidden  usageHidden `json:"hidden"`
 }

@@ -25,20 +25,34 @@ func noticeOf(t *testing.T, slug string) string {
 	return out.String()
 }
 
-// messageOf reads the notice's output: one JSON object, with systemMessage and nothing else, on one line.
+// messageOf reads the notice's output: one JSON object on one line that starts with systemMessage, the hub hook's
+// contract. With a problem, it also holds line-lx's fixed line for the agent, and nothing else; without one, only
+// systemMessage.
 func messageOf(t *testing.T, out string) string {
 	t.Helper()
 	if out == "" {
 		return ""
 	}
-	if strings.Count(out, "\n") != 1 || !strings.HasSuffix(out, "\n") || !strings.HasPrefix(out, `{"systemMessage":`) {
+	if strings.Count(out, "\n") != 1 || !strings.HasSuffix(out, "\n") || !strings.HasPrefix(out, `{"systemMessage":`) || !strings.HasSuffix(out, "}\n") {
 		t.Fatalf("not one systemMessage line: %q", out)
 	}
-	var doc map[string]string
-	if err := json.Unmarshal([]byte(out), &doc); err != nil || len(doc) != 1 || doc["systemMessage"] == "" {
-		t.Fatalf("not a lone systemMessage: %q (%v)", out, err)
+	var doc struct {
+		SystemMessage      string                     `json:"systemMessage"`
+		HookSpecificOutput map[string]string          `json:"hookSpecificOutput"`
+		Rest               map[string]json.RawMessage `json:"-"`
 	}
-	return doc["systemMessage"]
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || json.Unmarshal([]byte(out), &all) != nil || doc.SystemMessage == "" {
+		t.Fatalf("not a systemMessage: %q (%v)", out, err)
+	}
+	problem := strings.HasPrefix(doc.SystemMessage, "line-lx: ")
+	switch {
+	case problem && (len(all) != 2 || doc.HookSpecificOutput["hookEventName"] != "SessionStart" || doc.HookSpecificOutput["additionalContext"] != agentNotice || len(doc.HookSpecificOutput) != 2):
+		t.Fatalf("a problem without line-lx's own line for the agent: %q", out)
+	case !problem && len(all) != 1:
+		t.Fatalf("updates alone reach the agent: %q", out)
+	}
+	return doc.SystemMessage
 }
 
 // noticeAnswer is the fixture hub's answer with when each latest version came out, and notes' changelog.

@@ -141,7 +141,7 @@ const usageGolden = `
        Claude Code       ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━   49
        Codex             ━━━                                         4
 
-  Only your own runs. Admins see the workspace's totals in the web app.
+  Only your own runs: admins see the workspace's with --workspace.
   Run ` + "`" + `line-lx usage --month` + "`" + ` for the last 30 days.
 `
 
@@ -302,7 +302,7 @@ func TestStatusJSONContract(t *testing.T) {
 	h := newStatusHub(t)
 	statusMachine(t, h.URL)
 	var doc map[string]any
-	if err := json.Unmarshal([]byte(captureStdout(t, func() { _ = runStatus(true) })), &doc); err != nil {
+	if err := json.Unmarshal([]byte(captureStdout(t, func() { asJSON(t, true); _ = runStatus() })), &doc); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := keys(doc), []string{"agents", "hub", "hubStatus", "schema", "workspace"}; !slices.Equal(got, want) || doc["schema"] != 1.0 {
@@ -342,10 +342,10 @@ func TestUsageJSONContract(t *testing.T) {
 	statusMachine(t, h.URL)
 	for flag, period := range map[bool]string{false: "week", true: "month"} {
 		var doc map[string]any
-		if err := json.Unmarshal([]byte(captureStdout(t, func() { _ = runUsage(flag, true) })), &doc); err != nil {
+		if err := json.Unmarshal([]byte(captureStdout(t, func() { asJSON(t, true); _ = runUsage(flag, false) })), &doc); err != nil {
 			t.Fatal(err)
 		}
-		if got, want := keys(doc), []string{"agentReporting", "agents", "hub", "period", "plugins", "runs", "schema", "since"}; !slices.Equal(got, want) {
+		if got, want := keys(doc), []string{"agentReporting", "agents", "hub", "period", "plugins", "runs", "schema", "scope", "since"}; !slices.Equal(got, want) {
 			t.Errorf("usage = %v", got)
 		}
 		if doc["schema"] != 1.0 || doc["period"] != period || doc["runs"] != 53.0 || doc["since"] != "2026-11-13" || doc["agentReporting"] != true {

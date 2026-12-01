@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.6] - 2026-12-01
+
+### Added
+
+- An agent can drive line-lx for its person, as Rex's agents drive Rex. `line-lx guide` prints the agent's guide in Markdown: what the agent may and may not do, every command with `--json` and an example of its JSON, the errors and exit codes, and recipes (repair this machine after a session notice, propose a skill or a new version of one, follow a proposal, find why a skill isn't installed). It is built into the binary, so it always matches the commands. See [For agents](README.md#for-agents).
+- `--json` on every command an agent uses: `whoami`, `sync`, `list` and `doctor` now, as well as `status` and `usage`, and every new command. One JSON document on stdout, with `schema` and `hub` first. With `--json`, a failed command prints `{"error": {"code", "message", "fix", "url"}}` on stdout, the hub's own code kept (`proposals_off`, `proposal_pending`, `conflict`…), and `url`, the web app's page, when only a person can do it.
+- Exit codes: 2 for an unknown command, flag or argument, 3 when there is no usable sign-in, 4 when only a person can do it in the web app or the role doesn't allow it. 1 stays for any other failure.
+- The workspace, as the person sees it with their role: `plugins`, `plugin show <name>` (skills with their review and description, versions), `plugin create <name>`, `skill show <plugin>/<skill>` (SKILL.md and its files), `reviews <plugin> [--version]` (each finding with its file and line), `unused`, `members`, `health`, `audit` (admins and owners), and `usage --workspace` (admins and owners).
+- Drafts and proposals: `draft save <folder>` saves a skill folder as the person's private draft, `propose <folder|draft> --plugin <name> [--replaces <skill>]` proposes it to a plugin's maintainers and prints the link where a person reviews it, then `proposals` (also `draft list`), `draft show`, `withdraw` and `draft delete`. A folder is read with the hub's own limits; a symlink, a binary file or a path the hub refuses refuses the whole folder, hidden files are left out, and nothing is read outside it. See [Drafts and proposals](README.md#drafts-and-proposals).
+- `sync` writes the agent skill `use-line-lx` for Codex and pi, stamped as the hub's plugins are, under the bundle's name: it tells an agent to run `line-lx guide`. Claude Code gets it from the hub's `line-lx` plugin. `status` and `list` show it as `line-lx`.
+
+### Changed
+
+- When the session notice reports a problem, Claude Code also gives the agent one line, line-lx's own fixed text: it can fix it itself with `line-lx doctor --json`, then `line-lx sync --json`. Names and changelogs from the workspace still never reach the model, and the line the hub's hook passes on still starts with `{"systemMessage":`.
+- What only a person can do stays in the web app: when the hub refuses it to line-lx's sign-in, line-lx says so with the web app's link, and exits 4.
+- A sign-in that is missing or refused exits 3, not 1.
+- `line-lx --help` groups the commands: this machine, the workspace, drafts and proposals, agents and hooks.
+
 ## [0.4.5] - 2026-11-30
 
 ### Added
@@ -127,7 +145,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Delivery of a Metro-LX hub's plugins to Claude Code, Codex and pi.
 - Signed releases for macOS and Linux, on amd64 and arm64, with SBOMs and build provenance.
 
-[Unreleased]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.5...HEAD
+[Unreleased]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.6...HEAD
+[0.4.6]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.5...v0.4.6
 [0.4.5]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.2...v0.4.3

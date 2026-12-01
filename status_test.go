@@ -280,9 +280,10 @@ func TestStatusWithoutHub(t *testing.T) {
 	keyring.MockInit()
 	h := newStatusHub(t)
 	statusMachine(t, h.URL)
-	run := func(asJSON bool) string {
+	run := func(withJSON bool) string {
 		return captureStdout(t, func() {
-			if err := runStatus(asJSON); err != nil {
+			asJSON(t, withJSON)
+			if err := runStatus(); err != nil {
 				t.Error(err)
 			}
 		})
@@ -330,7 +331,7 @@ func TestStatusWithoutHub(t *testing.T) {
 	}
 	check("signed out", hubSignedOut, "Not signed in")
 	// list says the same, and not that the hub didn't answer.
-	if out := captureStdout(t, func() { _ = runList() }); !strings.Contains(out, "Not signed in, so this is only what's on this machine.") ||
+	if out := captureStdout(t, func() { asJSON(t, false); _ = runList() }); !strings.Contains(out, "Not signed in, so this is only what's on this machine.") ||
 		strings.Contains(out, "didn't answer") {
 		t.Errorf("list, signed out:\n%s", out)
 	}
@@ -362,9 +363,9 @@ func TestStatusChangesNothing(t *testing.T) {
 		return files
 	}
 	before := snapshot()
-	captureStdout(t, func() { _ = runStatus(false) })
-	captureStdout(t, func() { _ = runStatus(true) })
-	captureStdout(t, func() { _ = runUsage(false, false) })
+	captureStdout(t, func() { asJSON(t, false); _ = runStatus() })
+	captureStdout(t, func() { asJSON(t, true); _ = runStatus() })
+	captureStdout(t, func() { asJSON(t, false); _ = runUsage(false, false) })
 	if after := snapshot(); !reflect.DeepEqual(before, after) {
 		t.Errorf("status changed the machine:\nbefore %v\nafter  %v", before, after)
 	}

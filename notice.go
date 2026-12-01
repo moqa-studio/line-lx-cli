@@ -804,14 +804,38 @@ func runNotice(agent, slug string, refresh bool, stdout io.Writer) error {
 		updates = told
 	}
 
-	message := noticeMessage(noticeProblems(f), updates)
+	problems := noticeProblems(f)
+	message := noticeMessage(problems, updates)
 	if message == "" {
 		return nil
 	}
-	data, _ := json.Marshal(map[string]string{"systemMessage": message})
+	out := noticeOutput{SystemMessage: message}
+	if len(problems) > 0 {
+		out.HookSpecificOutput = &hookContext{HookEventName: "SessionStart", AdditionalContext: agentNotice}
+	}
+	data, _ := json.Marshal(out)
 	_, _ = stdout.Write(append(data, '\n'))
 	return nil
 }
+
+// noticeOutput is the hook's one line. systemMessage, first, is what Claude Code shows the person: the hub's hook
+// passes on only a line that starts with {"systemMessage":. When something is wrong, hookSpecificOutput adds a line to
+// the agent's context, so it can fix it itself. That line is line-lx's own fixed words: no name, changelog or other
+// text from the workspace ever reaches the model.
+type noticeOutput struct {
+	SystemMessage      string       `json:"systemMessage"`
+	HookSpecificOutput *hookContext `json:"hookSpecificOutput,omitempty"`
+}
+
+type hookContext struct {
+	HookEventName     string `json:"hookEventName"`
+	AdditionalContext string `json:"additionalContext"`
+}
+
+// agentNotice is the line for the agent when the notice reports a problem.
+const agentNotice = "line-lx found a problem with this machine's Line-LX plugins, and the person sees it at the top of the session. " +
+	"You can fix it yourself: run `line-lx doctor --json`, then `line-lx sync --json`. A fix that needs the person " +
+	"(`line-lx login`, `claude update`) is theirs to run: tell them. `line-lx guide` explains every command."
 
 // noticeLag is claudeLag for doctor, from the hub's answer now.
 func noticeLag(hub, slug string, hv hubView, local claudeLocal, off map[string]bool) (missing, behind []string) {
