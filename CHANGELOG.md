@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.4.7] - 2026-12-01
+
+### Changed
+
+- Output for people takes the terminal's width, from 60 to 160 columns (`COLUMNS` when the terminal doesn't say), instead of 80 always. Right-aligned text (who is signed in, dates, counts) ends at the terminal's edge, and audit details, finding titles, emails and descriptions are no longer cut or wrapped at 80. Sentences still wrap at 100 columns at most. Output that isn't a terminal (piped, redirected) stays at 80, and `--json` doesn't change.
+- `status` draws no boxes: each agent is a heading with a hairline to the edge, and its plugins sit under it, so copied text has no `│` in it. The count of what's up to date comes first, then its line. `plugin show` puts its skills and versions under headings too.
+- `status` shows a skill's review only when it asks something of you: flagged, to review, low notes or worse, still running, didn't run, or some checks didn't run. A clean review, or one with info notes only, shows nothing there; `line-lx reviews <plugin>` and `plugin show` still show every review.
+- `audit` puts an entry's details on its row when they fit, else under its action.
+- An unknown version or date shows nothing, not `—`, in `status`, `plugins` and `audit`.
+
 ## [0.4.6] - 2026-12-01
 
 ### Added
@@ -145,7 +155,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Delivery of a Metro-LX hub's plugins to Claude Code, Codex and pi.
 - Signed releases for macOS and Linux, on amd64 and arm64, with SBOMs and build provenance.
 
-[Unreleased]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.6...HEAD
+[Unreleased]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.7...HEAD
+[0.4.7]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.6...v0.4.7
 [0.4.6]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.5...v0.4.6
 [0.4.5]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/moqa-studio/line-lx-cli/compare/v0.4.3...v0.4.4

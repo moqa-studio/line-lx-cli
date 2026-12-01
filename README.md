@@ -91,7 +91,7 @@ Each archive also has an SBOM in the release, `<archive>.sbom.json`.
 
 Agents are used only when found on the machine: Claude Code (`~/.claude` exists, or `claude` is on the PATH), Codex (`~/.codex` exists) and pi (`~/.pi/agent` exists). line-lx only changes folders carrying its stamp, and only for the hub that wrote them.
 
-Every command but `guide`, `auth-header`, `report-usage`, `notice` and `completion` prints for people, with one look: the line-lx mark, then rows of checks (✓ ok, ✗ failed, ! a warning, · nothing to check) with the fix under each problem, or cards. It fits in 80 columns with normal data: names and versions are never cut, so a long one widens its column; other text is cut with "…" or wrapped. It has color only on a terminal, when `NO_COLOR` isn't set and `TERM` isn't `dumb`: 24-bit when `COLORTERM` is `truecolor` or `24bit`, else the closest of xterm's 256 colors. Green is kept for what's connected, set up, up to date, accepted or ok, and red for what failed. Without color, the shapes and words say the same, and a plugin's route shows in brackets, `(1)`. `sync` shows a spinner on the agent it's working on only on a terminal with color. With `--json`, a command prints one JSON document instead (see [For agents](#for-agents)).
+Every command but `guide`, `auth-header`, `report-usage`, `notice` and `completion` prints for people, with one look: the line-lx mark, then rows of checks (✓ ok, ✗ failed, ! a warning, · nothing to check) with the fix under each problem, or headings with a hairline to the edge, and the rows under them. It takes the terminal's width, from 60 to 160 columns (`COLUMNS` when the terminal doesn't say), and 80 when the output isn't a terminal, so piped output is the same everywhere. Rows of data take the whole width and right-aligned text ends at its edge; sentences wrap at 100 columns at most. Names and versions are never cut, so a long one widens its column; other text is cut with "…" or wrapped. It has color only on a terminal, when `NO_COLOR` isn't set and `TERM` isn't `dumb`: 24-bit when `COLORTERM` is `truecolor` or `24bit`, else the closest of xterm's 256 colors. Green is kept for what's connected, set up, up to date, accepted or ok, and red for what failed. Without color, the shapes and words say the same, and a plugin's route shows in brackets, `(1)`. `sync` shows a spinner on the agent it's working on only on a terminal with color. With `--json`, a command prints one JSON document instead (see [For agents](#for-agents)).
 
 The workspace commands act as you, with your role, and the hub answers them as it answers you. What only a person decides stays in the web app: accepting or rejecting a proposal, editing a plugin's skills and publishing it, people, settings, revoking access. The hub refuses these to line-lx's sign-in, and line-lx then prints the web app's link instead, exit 4.
 
@@ -166,55 +166,52 @@ Open the page on your laptop or phone, sign in there if asked, enter the code an
 
 ## Status
 
-`line-lx status` shows what's connected on this machine: a card for each agent found here, and in it, each plugin it has from the hub, with the badge of the plugin's line, its version, its state and its last update. Under each plugin, its skills (●), each with its security review, and its hooks (▲). Skills come in the hub's order, the web app's, for every agent, then the ones the hub doesn't list, by name.
+`line-lx status` shows what's connected on this machine: a heading for each agent found here, and under it, each plugin it has from the hub, with the badge of the plugin's line, its version, its state and its last update. Under each plugin, its skills (●), each with its security review when it asks something of you, and its hooks (▲). Skills come in the hub's order, the web app's, for every agent, then the ones the hub doesn't list, by name.
 
 ```
 
   ▌▌▌ line-lx  Acme                                           signed in as Ada
       hub  hub.example.com
 
-  ━━━━━━━━━━────────────────  2 of 5 up to date · 2 behind · 1 not installed
+  2 of 5 up to date · 2 behind · 1 not installed  ━━━━━━━━━━━─────────────────
 
-  ╭─ Claude Code ─────────────────────────────── connected · fetched 2h ago ─╮
-  │                                                                          │
-  │  (1)  moqa-kit         v1.0.0 → v1.1.0   behind                  9h ago  │
-  │        ●  review                         ✓ No findings                   │
-  │        ●  website-creation               · No static findings            │
-  │                                                                          │
-  │  (4)  posthog-dev-kit  v1.3.0            up to date              8h ago  │
-  │        ●  board-apple-ads                ! To review · 1 medium          │
-  │        ●  capture                        ✓ No findings                   │
-  │                                                                          │
-  │   ◎   line-lx          13cd9935af1d      up to date           yesterday  │
-  │        ▲  SessionStart                   runs line-lx notice             │
-  │        ▲  PostToolUse                    runs line-lx report-usage       │
-  │                                                                          │
-  │  Claude Code catches up with the hub by itself, in its next session.     │
-  │                                                                          │
-  ╰──────────────────────────────────────────────────────────────────────────╯
+  Claude Code  connected · fetched 2h ago  ───────────────────────────────────
 
-  ╭─ Codex ───────────────────────────────────────── set up · synced 2d ago ─╮
-  │                                                                          │
-  │  (1)  moqa-kit         —                 not installed                —  │
-  │                                                                          │
-  │  (4)  posthog-dev-kit  v1.2.0 → v1.3.0   behind                  2d ago  │
-  │        ●  capture                        ✓ No findings                   │
-  │                                                                          │
-  │  Run `line-lx sync` to catch up with the hub.                            │
-  │                                                                          │
-  ╰──────────────────────────────────────────────────────────────────────────╯
+  (1)  moqa-kit         v1.0.0 → v1.1.0   behind                        9h ago
+        ●  review
+        ●  website-creation
+
+  (4)  posthog-dev-kit  v1.3.0            up to date                    8h ago
+        ●  board-apple-ads                ! To review · 1 medium
+        ●  capture
+
+   ◎   line-lx          13cd9935af1d      up to date                 yesterday
+        ▲  SessionStart                   runs line-lx notice
+        ▲  PostToolUse                    runs line-lx report-usage
+
+       Claude Code catches up with the hub by itself, in its next session.
+
+  Codex  set up · synced 2d ago  ─────────────────────────────────────────────
+
+  (1)  moqa-kit                           not installed
+        ●  review
+
+  (4)  posthog-dev-kit  v1.2.0 → v1.3.0   behind                        2d ago
+        ●  capture
+
+       Run `line-lx sync` to catch up with the hub.
 
   ○  pi  not found
 ```
 
 - **This machine.** For Claude Code, line-lx reads how its settings connect it to the hub (as `doctor` does), then Claude Code's own records: `plugins/known_marketplaces.json` (when it last fetched the marketplace), `plugins/installed_plugins.json` (each plugin's version and scope, when it was installed and last updated) and each plugin's folder in `plugins/cache/<marketplace>/<plugin>/` (its skills, and the hooks in `hooks/hooks.json`). It reads plugin files only inside that cache. A marketplace declared outside the settings files line-lx reads (an MDM profile) counts when Claude Code's records have it from the hub's URL. For Codex and pi, line-lx reads its own stamps and the skill folders it wrote. A stamp has the time of the last write, not of the first.
 - **The hub.** With your sign-in, line-lx asks the hub what it delivered to you (`GET /api/me/installed`): each plugin's line and route, its latest version, the version it delivered and when, each skill's security review, and when Claude Code last fetched the marketplace. It also asks who you are (`GET /api/me`), for the header. The hub's times are yours, on any of your machines. A plugin's last update shows this machine's time, else the hub's.
-- **The line at the top** counts each plugin once per agent: up to date (━, green), behind, not installed and no longer in the hub. Another hub's plugins aren't counted.
+- **The line at the top** counts each plugin once per agent, then fills to the edge: up to date (━, green), behind, not installed and no longer in the hub. Another hub's plugins aren't counted.
 - **Lines.** A plugin's badge has its route number on the color the web app gives its line: 1 engineering blue, 2 product purple, 3 marketing orange, 4 sales yellow, 5 support green, 6 everyone ink. `line-lx`, Claude Code's bundle, isn't a team's line: it has the interchange ring ◎, and so does `line-lx` in Codex and pi, which holds the agent skill `use-line-lx` and is compared with this line-lx's own. A plugin with no line from the hub (another hub's, or one the hub no longer has) has no badge.
-- **States.** `up to date` (green). `behind` (bold): the version here isn't the hub's latest, shown after the arrow. For `line-lx`, whose versions are hashes, only the one here shows; the hub's is in `--json`. `not installed`: the hub has the plugin for that agent, this machine doesn't. `not in the hub`: it's here from this hub, which no longer has it. `other hub`: a stamp says it came from another hub, and line-lx leaves it alone. These three are grey.
-- **Security reviews.** Each skill shows its review in the web app's words, as the hub gives them ("No findings", "No static findings", "Low notes", "To review", "Flagged"…), after a mark for its tone: ✓ ok, · neutral, ! needs attention, ✗ danger. When the review found something at medium or above, the worst severity and its count follow: `· 1 medium`. A review is never cut: one too long for the card goes on at its `·`, on the next line, under the label. A skill name too long for its column moves the reviews of every card to the right. A skill the hub has no review for shows none. A hook shows what it runs.
+- **States.** `up to date` (green). `behind` (bold): the version here isn't the hub's latest, shown after the arrow. For `line-lx`, whose versions are hashes, only the one here shows; the hub's is in `--json`. `not installed`: the hub has the plugin for that agent, this machine doesn't. `not in the hub`: it's here from this hub, which no longer has it. `other hub`: a stamp says it came from another hub, and line-lx leaves it alone. These three are grey. A version or a last update line-lx doesn't know shows nothing, as for a plugin that isn't installed.
+- **Security reviews.** A skill shows its review only when it asks something of you: it is flagged or to review, found low notes or worse, is still running or didn't run, or some of its checks didn't run. A clean review, or one with info notes only ("No findings", "No static findings", "Static: 1 info note"), shows nothing here: `line-lx reviews <plugin>` and `plugin show` show every review. A review shows in the web app's words, as the hub gives them ("Low notes", "To review", "Flagged"…), after a mark for its tone: · neutral, ! needs attention, ✗ danger. When the review found something at medium or above, the worst severity and its count follow: `· 1 medium`. A review is never cut: one too long for the row goes on at its `·`, on the next line, under the label. A skill name too long for its column moves the reviews of every agent to the right. A skill the hub has no review for shows none. A hook shows what it runs.
 - **Without the hub.** Not signed in, a sign-in the hub refuses, a hub that doesn't answer, or one too old to have `GET /api/me/installed` (404): line-lx shows what this machine has, without badges, and says why.
-- Descriptions and hook commands are in `--json`, not in the cards. It writes nothing, installs nothing and runs no agent. Like every command, it refreshes an expired sign-in. It never prints the token. It exits 0, unless the configured hub URL isn't valid.
+- Descriptions and hook commands are in `--json`, not in the rows. It writes nothing, installs nothing and runs no agent. Like every command, it refreshes an expired sign-in. It never prints the token. It exits 0, unless the configured hub URL isn't valid.
 
 ### `status --json`
 

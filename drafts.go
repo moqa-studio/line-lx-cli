@@ -790,7 +790,7 @@ func decisionRows(c painter, d draftOut, col int, now time.Time) []string {
 			text = append(text, seg{":", c.dim}, plain(` "`+strings.ReplaceAll(*d.Decision.Reason, `"`, "'")+`"`))
 		}
 		var out []string
-		for _, l := range flow(text, screenWidth-col) {
+		for _, l := range flow(text, proseWidth()-col) {
 			out = append(out, new(row).at(col, l...).String())
 		}
 		return out
@@ -852,7 +852,7 @@ func runDraftShow(name string) error {
 		}
 		fmt.Println(factRow(c, "decision", statusSeg(out.Status, c), plain(by), seg{", " + ago(out.Decision.At, now), c.dim}).String())
 		if out.Decision.Reason != nil && *out.Decision.Reason != "" {
-			for i, l := range flow([]seg{plain(`"` + strings.ReplaceAll(*out.Decision.Reason, `"`, "'") + `"`)}, screenEnd-18) {
+			for i, l := range flow([]seg{plain(`"` + strings.ReplaceAll(*out.Decision.Reason, `"`, "'") + `"`)}, proseWidth()-2-18) {
 				if i == 0 {
 					fmt.Println(factRow(c, "reason", l...).String())
 				} else {
