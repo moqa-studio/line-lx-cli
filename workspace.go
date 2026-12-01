@@ -70,6 +70,11 @@ func factRow(c painter, label string, value ...seg) *row {
 	return new(row).at(6, seg{label, c.dim}).at(18, value...)
 }
 
+// factLines is a fact whose value goes on at its " · ", under its start, when it's too long for the row.
+func factLines(c painter, label string, value ...seg) []string {
+	return rowStrings(dotted(new(row).at(6, seg{label, c.dim}).at(18), 18, screenEnd(), splitDots(value)))
+}
+
 // --- plugins ---
 
 func runPlugins() error {
@@ -120,7 +125,7 @@ func renderPlugins(w io.Writer, plugins []pluginOut, workspace string, now time.
 	}
 	skills := func(p pluginOut) string {
 		if p.Skills == nil {
-			return "—"
+			return ""
 		}
 		return plural(*p.Skills, "skill")
 	}
@@ -143,9 +148,12 @@ func renderPlugins(w io.Writer, plugins []pluginOut, workspace string, now time.
 		if v := version(p); v != "" {
 			r.at(vcol, plain(v))
 		}
-		r.at(scol, plain(skills(p)))
-		if p.Maintainer != nil {
-			r.at(mcol, seg{fitWords(*p.Maintainer, max(8, screenEnd()-mcol-cols(date)-2)), c.dim})
+		if s := skills(p); s != "" {
+			r.at(scol, plain(s))
+		}
+		// The maintainer, when there's room for 8 columns of it before the date.
+		if room := screenEnd() - mcol - cols(date) - 2; p.Maintainer != nil && room >= 8 {
+			r.at(mcol, seg{fitWords(*p.Maintainer, room), c.dim})
 		}
 		fmt.Fprintln(w, r.right(screenEnd(), seg{date, c.dim}).String())
 		if p.Description != "" {
@@ -306,7 +314,7 @@ func renderPlugin(w io.Writer, v pluginView, now time.Time, c painter) {
 	p := v.Plugin
 	writeHeader(w, c, []seg{plain(p.Name)}, []seg{c.badge(p.Line, false), {" " + p.Line, c.dim}})
 	if p.LatestVersion != nil {
-		fmt.Fprintln(w, factRow(c, "latest", plain("v"+*p.LatestVersion), seg{" · " + ago(p.PublishedAt, now), c.dim}).String())
+		printTo(w, factLines(c, "latest", plain("v"+*p.LatestVersion), seg{" · " + ago(p.PublishedAt, now), c.dim}))
 	} else {
 		fmt.Fprintln(w, factRow(c, "latest", seg{"not published yet", c.dim}).String())
 	}
@@ -331,7 +339,7 @@ func renderPlugin(w io.Writer, v pluginView, now time.Time, c painter) {
 	for _, s := range v.Skills {
 		at = max(at, 7+cols(s.Name)+2)
 	}
-	fmt.Fprintln(w, heading(c, "Skills", seg{plural(len(v.Skills), "skill"), c.dim}))
+	printTo(w, heading(c, "Skills", seg{plural(len(v.Skills), "skill"), c.dim}))
 	fmt.Fprintln(w)
 	if len(v.Skills) == 0 {
 		fmt.Fprintln(w, new(row).at(2, seg{"No skills yet.", c.dim}).String())
@@ -366,7 +374,7 @@ func renderPlugin(w io.Writer, v pluginView, now time.Time, c painter) {
 	if len(v.Versions) == 0 {
 		state = "none"
 	}
-	fmt.Fprintln(w, heading(c, "Versions", seg{state, c.dim}))
+	printTo(w, heading(c, "Versions", seg{state, c.dim}))
 	fmt.Fprintln(w)
 	if len(v.Versions) == 0 {
 		fmt.Fprintln(w, new(row).at(2, seg{"Not published yet: a person publishes it in the web app.", c.dim}).String())
@@ -510,7 +518,7 @@ func runSkillShow(ref string) error {
 	if editor != nil {
 		edited += " by " + *editor
 	}
-	fmt.Println(factRow(c, "version", where, seg{edited, c.dim}).String())
+	printLines(factLines(c, "version", where, seg{edited, c.dim}))
 	printLines(fileRows(c, files))
 	fmt.Println(factRow(c, "web app", seg{hostOf(out.URL), c.dim}).String())
 	printLines(skillText(c, s.Content))
@@ -835,7 +843,7 @@ func findingRows(c painter, findings []findingOut, at int) []string {
 		case f.Severity == "critical" || f.Severity == "high" || f.Severity == "medium":
 			sev.paint = c.bold
 		}
-		out = append(out, new(row).at(at, sev).at(title, plain(fitWords(f.Title, screenWidth-title))).String())
+		out = append(out, new(row).at(at, sev).at(title, plain(fitWords(f.Title, screenEnd()-title))).String())
 		var where []string
 		if f.File != nil {
 			loc := *f.File
@@ -895,8 +903,12 @@ func runMembers() error {
 			last = "signed in " + ago(m.LastSignInAt, now)
 		}
 		email := 2 + names + 2 + roles + 2
-		fmt.Println(new(row).at(2, seg{m.Name, c.bold}).at(2+names+2, plain(m.Role)).
-			at(email, seg{fit(m.Email, max(10, screenEnd()-email-cols(last)-2)), c.dim}).right(screenEnd(), seg{last, c.dim}).String())
+		r := new(row).at(2, seg{m.Name, c.bold}).at(2+names+2, plain(m.Role))
+		// The email, when there's room for 8 columns of it before the last sign-in.
+		if room := screenEnd() - email - cols(last) - 2; room >= 8 {
+			r.at(email, seg{fit(m.Email, room), c.dim})
+		}
+		fmt.Println(r.right(screenEnd(), seg{last, c.dim}).String())
 	}
 	fmt.Println()
 	printLines(paragraph(2, seg{"Invite people and change roles in the web app: " + webApp(api.hub, "/settings/people"), c.dim}))
@@ -993,7 +1005,7 @@ func runAudit(limit int, before string) error {
 			what = ""
 		}
 		fmt.Println(r.String())
-		for _, l := range flow([]seg{{what, c.dim}}, screenWidth-act) {
+		for _, l := range flow([]seg{{what, c.dim}}, screenEnd()-act) {
 			fmt.Println(new(row).at(act, l...).String())
 		}
 	}

@@ -907,24 +907,25 @@ func countPlugins(r statusReport) tally {
 	return t
 }
 
-// progressRow is how much is up to date: the counts, then a line to the edge, green for the part up to date.
-func progressRow(t tally, c painter) string {
-	r := new(row).at(2, seg{fmt.Sprintf("%d of %d", t.upToDate, t.total()), c.bold}, plain(" up to date"))
-	var rest []string
+// progressRow is how much is up to date: the counts, then a line to the edge, green for the part up to date. Counts
+// too long for one row go on at their " · ", and the line is left out, as it is when it has less than 4 columns.
+func progressRow(t tally, c painter) []string {
+	parts := [][]seg{{{fmt.Sprintf("%d of %d", t.upToDate, t.total()), c.bold}, plain(" up to date")}}
 	for _, part := range []struct {
 		n    int
 		word string
 	}{{t.behind, "behind"}, {t.missing, "not installed"}, {t.gone, "not in the hub"}} {
 		if part.n > 0 {
-			rest = append(rest, fmt.Sprintf("%d %s", part.n, part.word))
+			parts = append(parts, []seg{{fmt.Sprintf("%d %s", part.n, part.word), c.dim}})
 		}
 	}
-	if len(rest) > 0 {
-		r.add(seg{" · " + strings.Join(rest, " · "), c.dim})
+	rows := dotted(new(row).at(2), 2, screenEnd(), parts)
+	r := rows[len(rows)-1]
+	if cells := screenEnd() - r.n - 2; len(rows) == 1 && cells >= 4 {
+		done := int(float64(t.upToDate)/float64(t.total())*float64(cells) + 0.5)
+		r.add(plain("  "), seg{strings.Repeat("━", done), c.green}, seg{strings.Repeat("─", cells-done), c.dim})
 	}
-	cells := max(4, screenEnd()-r.n-2)
-	done := int(float64(t.upToDate)/float64(t.total())*float64(cells) + 0.5)
-	return r.add(plain("  "), seg{strings.Repeat("━", done), c.green}, seg{strings.Repeat("─", cells-done), c.dim}).String()
+	return rowStrings(rows)
 }
 
 // statusLayout is where each column starts, the same under every agent: the plugin's name (after its badge), its
@@ -959,10 +960,10 @@ func layoutStatus(r statusReport, now time.Time) statusLayout {
 		}
 	}
 	l.version = l.name + names + 2
-	// The states, and the parts' reviews under them, line up after the versions and the parts' names, unless an
-	// unusually long version would push the dates past the screen's end: then that row's state alone moves. A long
-	// part's name moves them all.
-	l.state = max(min(max(l.name+30, l.version+versions+3), screenEnd()-states-2-dates), l.part+parts+2)
+	// The states, and the parts' reviews under them, line up after the versions and the parts' names, as far right as
+	// the states and the dates still fit before the screen's end. A version longer than that moves its row's state
+	// alone; a part's name longer than that puts its review or its command on the next row.
+	l.state = max(l.version, min(max(l.name+30, l.version+versions+3, l.part+parts+2), screenEnd()-states-2-dates))
 	return l
 }
 
@@ -1010,7 +1011,7 @@ func agentState(a statusAgent, now time.Time, c painter) []seg {
 // agentRows are an agent's heading, then each plugin, a blank line apart, with its skills and hooks under its name,
 // then what's wrong with the connection and what to run to catch up with the hub.
 func agentRows(a statusAgent, l statusLayout, now time.Time, c painter) []string {
-	out := []string{heading(c, agentName(a.Target), agentState(a, now, c)...), ""}
+	out := append(heading(c, agentName(a.Target), agentState(a, now, c)...), "")
 	end := screenEnd()
 	var missing, behind, gone int
 	for i, p := range a.Plugins {
@@ -1030,30 +1031,42 @@ func agentRows(a statusAgent, l statusLayout, now time.Time, c painter) []string
 			head.at(l.version, v...)
 		}
 		head.at(l.stateAt(p), stateSeg(p, c))
-		if date := dateOf(p, now); date != "" {
+		date := dateOf(p, now)
+		if date != "" && head.n+2+cols(date) <= end {
 			head.right(end, seg{date, c.dim})
+			date = ""
 		}
 		out = append(out, head.String())
+		if date != "" { // after a version too long for its row
+			out = append(out, new(row).right(end, seg{date, c.dim}).String())
+		}
 		if p.From != "" {
 			out = append(out, new(row).at(l.part, seg{fit("from "+p.From, end-l.part), c.dim}).String())
 		}
+		// A part's review or command, at the state column: on the next row when its name reaches it.
+		part := func(kind, name string, detail ...seg) {
+			r := new(row).at(l.name, c.chip(kind)).add(plain(" " + name))
+			if len(detail) > 0 && r.n+2 > l.state {
+				out = append(out, r.String())
+				r = new(row)
+			}
+			if len(detail) > 0 {
+				r.at(l.state, detail...)
+			}
+			out = append(out, r.String())
+		}
 		for _, s := range p.Skills {
-			r := new(row).at(l.name, c.chip("skill")).add(plain(" " + s.Name))
 			var review [][]seg
 			if reviewAsks(s.Review) {
 				review = reviewLines(s.Review, c, end-l.state)
 			}
-			if len(review) > 0 {
-				r.at(l.state, review[0]...)
-			}
-			out = append(out, r.String())
+			part("skill", s.Name, slices.Concat(review[:min(1, len(review))]...)...)
 			for _, more := range review[min(1, len(review)):] {
 				out = append(out, new(row).at(l.state+2, more...).String())
 			}
 		}
 		for _, h := range p.Hooks {
-			out = append(out, new(row).at(l.name, c.chip("hook")).add(plain(" "+h.Event)).
-				at(l.state, seg{fitWords(hookRuns(h.Command), end-l.state), c.dim}).String())
+			part("hook", h.Event, seg{fitWords(hookRuns(h.Command), end-l.state), c.dim})
 		}
 		switch p.State {
 		case pluginMissing:
@@ -1117,7 +1130,7 @@ func renderStatus(w io.Writer, r statusReport, now time.Time, c painter) {
 	}
 	if t := countPlugins(r); r.HubStatus == hubOK && t.total() > 0 {
 		fmt.Fprintln(w)
-		fmt.Fprintln(w, progressRow(t, c))
+		printTo(w, progressRow(t, c))
 	}
 
 	l := layoutStatus(r, now)

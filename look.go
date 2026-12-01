@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -306,7 +307,8 @@ func paragraph(col int, segs ...seg) []string {
 // --- The pieces ---
 
 // header is the first line of a screen: the line-lx mark, the title, and on the right, ending at screenEnd, who or
-// what it's about. writeHeader puts a blank line before it, between the command and its output.
+// what it's about; on the next line when it doesn't fit after the title, which is never cut. writeHeader puts a blank
+// line before it, between the command and its output.
 func header(c painter, title, right []seg) string {
 	r := new(row).at(2)
 	for _, m := range markColors {
@@ -316,8 +318,12 @@ func header(c painter, title, right []seg) string {
 	if len(title) > 0 {
 		r.add(plain("  ")).add(title...)
 	}
-	if len(right) > 0 {
+	switch {
+	case len(right) == 0:
+	case r.n+2+segsWidth(right) <= screenEnd():
 		r.right(screenEnd(), right...)
+	default:
+		return r.String() + "\n" + new(row).right(screenEnd(), right...).String()
 	}
 	return r.String()
 }
@@ -325,6 +331,13 @@ func header(c painter, title, right []seg) string {
 func writeHeader(w io.Writer, c painter, title, right []seg) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, header(c, title, right))
+}
+
+// printTo writes lines on w, one each.
+func printTo(w io.Writer, lines []string) {
+	for _, l := range lines {
+		fmt.Fprintln(w, l)
+	}
 }
 
 // printLines writes lines on stdout, one each.
@@ -424,12 +437,71 @@ func noteRow(c painter, col int, text string) []string { return paragraph(col, s
 
 // heading is the head of a part of a screen, from column 2: its bold title, two spaces, its state, then a dim
 // hairline to the edge. A heading marks what's under it without a box, so text copied from it has no border in it.
-func heading(c painter, title string, state ...seg) string {
+// A state too long for the row goes on at its " · ", under its start, and the hairline is left out.
+func heading(c painter, title string, state ...seg) []string {
 	r := new(row).at(2, seg{title, c.bold})
 	if len(state) > 0 {
-		r.add(plain("  ")).add(state...)
+		r.add(plain("  "))
 	}
-	return r.add(plain("  "), seg{strings.Repeat("─", max(4, screenEnd()-r.n-2)), c.dim}).String()
+	rows := dotted(r, r.n, screenEnd(), splitDots(state))
+	last := rows[len(rows)-1]
+	if room := screenEnd() - last.n - 2; len(rows) == 1 && room >= 4 {
+		last.add(plain("  "), seg{strings.Repeat("─", room), c.dim})
+	}
+	return rowStrings(rows)
+}
+
+// dotted puts parts after what first holds, " · " between them, painted as the part after it. A part that would end
+// past end starts a new row at column col instead, and one too long for any row is wrapped at its spaces, under col.
+func dotted(first *row, col, end int, parts [][]seg) []*row {
+	rows := []*row{first}
+	for i, p := range parts {
+		r := rows[len(rows)-1]
+		switch {
+		case i > 0 && r.n+3+segsWidth(p) > end:
+			r = new(row).at(col)
+			rows = append(rows, r)
+		case i > 0:
+			r.add(seg{" · ", p[0].paint})
+		}
+		if r.n+segsWidth(p) <= end {
+			r.add(p...)
+			continue
+		}
+		for j, l := range flow(p, max(1, end-r.n)) {
+			if j > 0 {
+				r = new(row).at(col)
+				rows = append(rows, r)
+			}
+			r.add(l...)
+		}
+	}
+	return rows
+}
+
+// splitDots splits segs at their " · " into parts, for dotted: each piece keeps its seg's paint.
+func splitDots(segs []seg) [][]seg {
+	var parts [][]seg
+	for _, s := range segs {
+		for i, text := range strings.Split(s.text, " · ") {
+			switch {
+			case i > 0 || len(parts) == 0:
+				parts = append(parts, nil)
+			}
+			if text != "" {
+				parts[len(parts)-1] = append(parts[len(parts)-1], seg{text, s.paint})
+			}
+		}
+	}
+	return slices.DeleteFunc(parts, func(p []seg) bool { return len(p) == 0 })
+}
+
+func rowStrings(rows []*row) []string {
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = r.String()
+	}
+	return out
 }
 
 // eighths draws a bar of n out of most in cells columns at most, to an eighth of a cell: at least an eighth.
@@ -499,7 +571,7 @@ func (s *spinner) draw(frame rune) {
 	s.mu.Unlock()
 	r := new(row).at(2, seg{string(frame), s.c.bold}).at(5, seg{s.label, s.c.bold})
 	if detail != "" {
-		r.at(checkCol, plain(fit(detail, screenWidth-checkCol-1)), seg{"…", s.c.dim})
+		r.at(checkCol, plain(fit(detail, screenEnd()-checkCol-1)), seg{"…", s.c.dim})
 	}
 	fmt.Fprint(s.w, "\r"+r.String()+"\x1b[K")
 }

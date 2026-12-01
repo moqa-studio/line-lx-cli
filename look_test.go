@@ -194,6 +194,56 @@ func TestStatusWide(t *testing.T) {
 	}
 }
 
+// TestNarrowScreen: at 60 columns, with long names and every count, no row of status or plugins goes past the
+// screen, and the dates still end at its end.
+func TestNarrowScreen(t *testing.T) {
+	atWidth(t, 60)
+	at := func(d time.Duration) *time.Time { x := statusNow.Add(-d); return &x }
+	ask := &statusReview{Status: "done", Label: "To review · no AI judge", Tone: "attention", Counts: reviewCounts{Medium: 2}}
+	r := statusReport{Hub: "https://hub.example.com", HubStatus: hubOK, Workspace: &statusWorkspace{Name: "Acme Corporation"}, person: "Robin Champsaur",
+		Agents: []statusAgent{
+			{Target: claudeTarget, Found: true, Connected: true, Marketplace: &statusMarketplace{Name: "metro-acme"}, Plugins: []statusPlugin{
+				{Name: "posthog-dev-kit", Line: ptr("sales"), Version: ptr("1.3.0"), LatestVersion: ptr("1.3.0"), State: pluginUpToDate, UpdatedAt: at(10 * 24 * time.Hour),
+					Skills: []statusSkill{{Name: "posthog-project-setup-and-read", Review: ask}, {Name: "board-apple-ads", Review: ask}}},
+				{Name: "moqa-kit", Line: ptr("engineering"), Version: ptr("1.0.0"), LatestVersion: ptr("1.10.0"), State: pluginBehind, UpdatedAt: at(10 * 24 * time.Hour)},
+				{Name: "line-lx", Bundle: true, Version: ptr("13cd9935af1d"), State: pluginInstalled, UpdatedAt: at(30 * time.Hour),
+					Hooks: []statusHook{{"SessionStart", "line-lx notice"}}},
+			}},
+			{Target: "codex", Found: true, Connected: true, Plugins: []statusPlugin{
+				{Name: "ios-dev-kit", Line: ptr("product"), LatestVersion: ptr("2.0.0"), State: pluginMissing},
+				{Name: "old-notes", Version: ptr("2.0.0"), State: pluginNotInHub, UpdatedAt: at(time.Minute / 2)},
+			}},
+		}}
+	plugins := []pluginOut{
+		{Name: "posthog-dev-kit", Line: "sales", LatestVersion: ptr("1.3.0"), PublishedAt: at(10 * 24 * time.Hour), Maintainer: ptr("Robin Champsaur"), Skills: ptr(3),
+			Description: "Dashboards and project standards for PostHog, read and set up"},
+		{Name: "ios-dev-kit", Line: "product", Maintainer: ptr("Augustin Abele"), Skills: ptr(0)},
+	}
+	out := inColor(t, func(w io.Writer, c painter) {
+		renderStatus(w, r, statusNow, c)
+		renderPlugins(w, plugins, "Acme Corporation", statusNow, c)
+	})
+	for _, want := range []string{"1 behind", "1 not installed", "1 not in the hub", "not fetched yet", "posthog-project-setup-and-read", "! To review"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q isn't in the output:\n%s", want, out)
+		}
+	}
+	dates := 0
+	for _, line := range strings.Split(out, "\n") {
+		for _, date := range []string{"9 Nov 2026", "yesterday", "just now", "signed in as Robin Champsaur", "not published"} {
+			if strings.HasSuffix(line, date) {
+				dates++
+				if n := cols(line); n != 58 {
+					t.Errorf("%q ends at column %d, want 58", line, n)
+				}
+			}
+		}
+	}
+	if dates < 6 {
+		t.Errorf("only %d dates at the end:\n%s", dates, out)
+	}
+}
+
 // TestStatusShowsReviewsThatAsk: status shows a review only when it asks something of a person; a clean one, or one
 // with info notes only, shows in `reviews`, not in status.
 func TestStatusShowsReviewsThatAsk(t *testing.T) {
